@@ -60,10 +60,6 @@ var globalCommands = []*discordgo.ApplicationCommand{
 		},
 	},
 	{
-		Name:        "credits",
-		Description: "Show Google Cloud credits for the bot's billing account",
-	},
-	{
 		Name:        "logs",
 		Description: "Show edited and deleted messages in this channel",
 		Contexts:    &[]discordgo.InteractionContextType{discordgo.InteractionContextGuild},
