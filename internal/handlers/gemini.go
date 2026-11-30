@@ -42,8 +42,8 @@ import (
 
 const (
 	defaultModel           = interactions.ModelGemini4Neon
-	fallbackModel          = interactions.ModelGemini38Flash
-	fallbackThinkingLevel  = interactions.ThinkingLevelLow
+	fallbackModel          = interactions.ModelGemini35FlashLite
+	fallbackThinkingLevel  = interactions.ThinkingLevelMinimal
 	maxMsgLength           = 2000
 	maxEmbedLength         = 4096
 	embedColor             = 0xffffff
@@ -368,7 +368,7 @@ func geminiMsgCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
 	text, turnSteps, totalTokens, err := generateResponse(context.Background(), s, m.ChannelID, m.GuildID, m.ID, answer, &thoughtsThread{answer: answer}, us, fallback)
 	if err != nil {
 		log.Println("Error generating response", err)
-		editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), err.Error(), false)
+		editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), errorText(err), false)
 		return
 	}
 	editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), text, shouldRender(us, text), generatedImages(turnSteps)...)
@@ -658,7 +658,7 @@ func (f *fallbackReply) run(ctx context.Context, guildID string, input []interac
 	subtext := doneSubtext(us, time.Since(f.start), tokens)
 	if err != nil {
 		log.Println("Error generating fallback response", err)
-		editMessage(f.s, f.ref, subtext, err.Error(), false)
+		editMessage(f.s, f.ref, subtext, errorText(err), false)
 		return
 	}
 	editMessage(f.s, f.ref, subtext, text, shouldRender(us, text))
@@ -1544,4 +1544,8 @@ func renderMarkdown(text string) ([]byte, error) {
 		return nil, err
 	}
 	return chromedp.Run(ctx, chromedp.Screenshot("#markdown"))
+}
+
+func errorText(err error) string {
+	return "`" + strings.ReplaceAll(err.Error(), "`", "'") + "`"
 }
