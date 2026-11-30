@@ -262,6 +262,19 @@ var safetySettings = []interactions.SafetySetting{
 	{Type: interactions.HarmCategoryJailbreak, Threshold: interactions.ThresholdOff},
 }
 
+var imageSafetySettings = []*genai.SafetySetting{
+	{Category: genai.HarmCategoryHateSpeech, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryDangerousContent, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryHarassment, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategorySexuallyExplicit, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryCivicIntegrity, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryImageHate, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryImageDangerousContent, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryImageHarassment, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryImageSexuallyExplicit, Threshold: genai.HarmBlockThresholdOff},
+	{Category: genai.HarmCategoryJailbreak, Threshold: genai.HarmBlockThresholdOff},
+}
+
 type msgRef struct {
 	channelID string
 	messageID string
@@ -615,10 +628,10 @@ func compareSnowflakes(a, b string) int {
 
 func generateResponse(ctx context.Context, s *discordgo.Session, channelID, guildID, mentionID string, answer msgRef, thoughts *thoughtsThread, us userSettings, fallback *fallbackReply) (string, []interactions.Step, int, error) {
 	input := channelHistory(channelID, mentionID)
-	startFallback := func() {}
-	if !isImageModel(us.Model) {
-		startFallback = sync.OnceFunc(func() { go fallback.run(ctx, guildID, input, us) })
+	if isImageModel(us.Model) {
+		return runImageTurn(ctx, s, input, answer, thoughts, us)
 	}
+	startFallback := sync.OnceFunc(func() { go fallback.run(ctx, guildID, input, us) })
 	return runTurn(ctx, s, guildID, input, answer, thoughts, us, startFallback)
 }
 
@@ -689,7 +702,6 @@ func newInteraction(s *discordgo.Session, input []interactions.Step, us userSett
 		SafetySettings:    safetySettings,
 		Tools:             enabledTools(us),
 		GenerationConfig:  generationConfig(us),
-		ResponseFormat:    responseFormat(us),
 	}
 }
 
@@ -795,6 +807,154 @@ func outputText(steps []interactions.Step) string {
 	return text.String()
 }
 
+func runImageTurn(ctx context.Context, s *discordgo.Session, input []interactions.Step, answer msgRef, thoughts *thoughtsThread, us userSettings) (string, []interactions.Step, int, error) {
+	contents := imageModelContents(input)
+	config := imageModelConfig(s, us)
+
+	var text string
+	var images []*genai.Blob
+	var totalTokens int
+	subtext := thinkingSubtext(us, 0)
+	err := retryInteraction(ctx, maxInteractionAttempts, func() (err error) {
+		var tokens int
+		text, images, tokens, err = streamImageResponse(ctx, s, contents, config, answer, thoughts, us, subtext)
+		totalTokens += tokens
+		return err
+	}, func(n int) {
+		subtext = thinkingSubtext(us, n)
+		editMessage(s, answer, subtext, "", false)
+	})
+	if err != nil {
+		return text, nil, totalTokens, err
+	}
+
+	var output []interactions.Content
+	if text != "" {
+		output = append(output, textContent(text))
+	}
+	for _, image := range images {
+		mimeType := interactions.ImageContentMimeType(image.MIMEType)
+		output = append(output, interactions.NewContent(interactions.ImageContent{Data: base64Pointer(image.Data), MimeType: &mimeType}))
+	}
+	return text, []interactions.Step{interactions.NewStep(interactions.ModelOutputStep{Content: output})}, totalTokens, nil
+}
+
+func streamImageResponse(ctx context.Context, s *discordgo.Session, contents []*genai.Content, config *genai.GenerateContentConfig, answer msgRef, thoughts *thoughtsThread, us userSettings, subtext string) (string, []*genai.Blob, int, error) {
+	var (
+		text        strings.Builder
+		images      []*genai.Blob
+		totalTokens int
+		reason      string
+		lastEdit    = time.Now()
+		lastTextLen int
+	)
+	for res, err := range clients.GeminiClient.Models.GenerateContentStream(ctx, string(us.Model), contents, config) {
+		if err != nil {
+			if retryableRequest(err) || !errors.As(err, new(genai.APIError)) {
+				err = interactionFailure{err}
+			}
+			return text.String(), nil, totalTokens, err
+		}
+		if res.UsageMetadata != nil {
+			totalTokens = int(res.UsageMetadata.TotalTokenCount)
+		}
+		if res.PromptFeedback != nil && res.PromptFeedback.BlockReason != "" {
+			reason = string(res.PromptFeedback.BlockReason)
+		}
+		for _, candidate := range res.Candidates {
+			if candidate.FinishReason != "" {
+				reason = string(candidate.FinishReason)
+			}
+			if candidate.Content == nil {
+				continue
+			}
+			for _, part := range candidate.Content.Parts {
+				switch {
+				case part.Thought:
+					thoughts.add(s, part.Text)
+				case part.InlineData != nil:
+					images = append(images, part.InlineData)
+				default:
+					text.WriteString(part.Text)
+				}
+			}
+		}
+		if text.Len() != lastTextLen && time.Since(lastEdit) >= streamEditInterval {
+			editMessage(s, answer, subtext, text.String(), shouldRender(us, text.String()))
+			lastEdit, lastTextLen = time.Now(), text.Len()
+		}
+	}
+	if text.Len() == 0 && len(images) == 0 {
+		return "", nil, totalTokens, fmt.Errorf("Gemini returned nothing (%s)", cmp.Or(reason, "no reason given"))
+	}
+	return text.String(), images, totalTokens, nil
+}
+
+// Vertex rejects model image parts sent back without the thought signature they came with. History
+// doesn't keep signatures, so earlier model turns carry Google's marker for skipping that check.
+const skipThoughtSignature = "skip_thought_signature_validator"
+
+func imageModelContents(steps []interactions.Step) []*genai.Content {
+	var contents []*genai.Content
+	for _, step := range steps {
+		var role string
+		var items []interactions.Content
+		switch {
+		case step.UserInputStep != nil:
+			role, items = genai.RoleUser, step.UserInputStep.Content
+		case step.ModelOutputStep != nil && len(contents) > 0:
+			role, items = genai.RoleModel, step.ModelOutputStep.Content
+		default:
+			continue
+		}
+		var parts []*genai.Part
+		for _, item := range items {
+			part := contentPart(item)
+			if part == nil {
+				continue
+			}
+			if role == genai.RoleModel {
+				part.ThoughtSignature = []byte(skipThoughtSignature)
+			}
+			parts = append(parts, part)
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		if n := len(contents); n > 0 && contents[n-1].Role == role {
+			contents[n-1].Parts = append(contents[n-1].Parts, parts...)
+		} else {
+			contents = append(contents, &genai.Content{Role: role, Parts: parts})
+		}
+	}
+	return contents
+}
+
+func contentPart(content interactions.Content) *genai.Part {
+	switch {
+	case content.TextContent != nil && content.TextContent.Text != "":
+		return &genai.Part{Text: content.TextContent.Text}
+	case content.ImageContent != nil && content.ImageContent.MimeType != nil:
+		return blobPart(content.ImageContent.Data, string(*content.ImageContent.MimeType))
+	case content.VideoContent != nil && content.VideoContent.MimeType != nil:
+		return blobPart(content.VideoContent.Data, string(*content.VideoContent.MimeType))
+	case content.DocumentContent != nil && content.DocumentContent.MimeType != nil:
+		return blobPart(content.DocumentContent.Data, string(*content.DocumentContent.MimeType))
+	}
+	return nil
+}
+
+func blobPart(data *string, mimeType string) *genai.Part {
+	if data == nil {
+		return nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(*data)
+	if err != nil {
+		return nil
+	}
+	return &genai.Part{InlineData: &genai.Blob{Data: decoded, MIMEType: mimeType}}
+}
+
 var (
 	noRetries  = operations.WithRetries(retry.Config{Strategy: "none"})
 	getRetries = operations.WithRetries(retry.Config{
@@ -895,6 +1055,7 @@ func retryableRequest(err error) bool {
 	var clientErr *apierrors.CreateInteractionClientError
 	var validationErr *apierrors.ResponseValidationError
 	var apiErr *apierrors.APIError
+	var genaiErr genai.APIError
 	status := 0
 	switch {
 	case errors.As(err, &netErr), errors.As(err, &serverErr):
@@ -905,6 +1066,8 @@ func retryableRequest(err error) bool {
 		status = validationErr.StatusCode
 	case errors.As(err, &apiErr):
 		status = apiErr.StatusCode
+	case errors.As(err, &genaiErr):
+		status = genaiErr.Code
 	}
 	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }
@@ -1101,15 +1264,6 @@ func mentionSettings(channelID, userID string) userSettings {
 }
 
 func enabledTools(us userSettings) []interactions.Tool {
-	if isImageModel(us.Model) {
-		if !us.Search {
-			return nil
-		}
-		return []interactions.Tool{interactions.NewTool(interactions.GoogleSearch{SearchTypes: []interactions.GoogleSearchSearchType{
-			interactions.GoogleSearchSearchTypeWebSearch,
-			interactions.GoogleSearchSearchTypeImageSearch,
-		}})}
-	}
 	var tools []interactions.Tool
 	for _, function := range geminiFunctions {
 		tools = append(tools, interactions.NewTool(function))
@@ -1409,21 +1563,18 @@ func generationConfig(us userSettings) *interactions.GenerationConfig {
 	return config
 }
 
-func responseFormat(us userSettings) *interactions.CreateModelInteractionResponseFormat {
-	if !isImageModel(us.Model) {
-		return nil
+func imageModelConfig(s *discordgo.Session, us userSettings) *genai.GenerateContentConfig {
+	config := &genai.GenerateContentConfig{
+		SystemInstruction:  &genai.Content{Parts: []*genai.Part{{Text: fmt.Sprintf(systemInstructionFmt, s.State.User.ID, delimiter)}}},
+		SafetySettings:     imageSafetySettings,
+		ResponseModalities: []string{string(genai.ModalityText), string(genai.ModalityImage)},
+		ImageConfig:        &genai.ImageConfig{AspectRatio: string(us.AspectRatio), ImageSize: string(us.ImageSize)},
+		ThinkingConfig:     &genai.ThinkingConfig{IncludeThoughts: true, ThinkingLevel: genai.ThinkingLevel(strings.ToUpper(string(us.ThinkingLevel)))},
 	}
-	image := interactions.ImageResponseFormat{}
-	if us.AspectRatio != "" {
-		image.AspectRatio = us.AspectRatio.ToPointer()
+	if us.Search {
+		config.Tools = []*genai.Tool{{GoogleSearch: &genai.GoogleSearch{SearchTypes: &genai.SearchTypes{WebSearch: &genai.WebSearch{}, ImageSearch: &genai.ImageSearch{}}}}}
 	}
-	if us.ImageSize != "" {
-		image.ImageSize = us.ImageSize.ToPointer()
-	}
-	return genai.Ptr(interactions.NewCreateModelInteractionResponseFormat([]interactions.ResponseFormat{
-		interactions.NewResponseFormat(interactions.TextResponseFormat{}),
-		interactions.NewResponseFormat(image),
-	}))
+	return config
 }
 
 func modelSubtext(us userSettings) string {
