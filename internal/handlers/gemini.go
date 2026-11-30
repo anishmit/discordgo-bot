@@ -61,7 +61,9 @@ const (
 	settingsFlags          = discordgo.MessageFlagsEphemeral | discordgo.MessageFlagsIsComponentsV2
 	modelMenuID            = "geminiSelectModel"
 	thinkingMenuID         = "geminiSelectThinking"
-	defaultThinkingLevel   = "default"
+	aspectRatioMenuID      = "geminiSelectAspectRatio"
+	imageSizeMenuID        = "geminiSelectImageSize"
+	defaultOptionValue     = "default"
 	historyTimeZone        = "America/Los_Angeles"
 )
 
@@ -74,17 +76,25 @@ var geminiModels = []struct {
 	{interactions.ModelGemini4Neon, "Gemini 4 Neon", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh, interactions.ThinkingLevelXhigh}},
 	{interactions.ModelGemini4Hydrogen, "Gemini 4 Hydrogen", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh, interactions.ThinkingLevelXhigh}},
 	{interactions.ModelGemini4Argon, "Gemini 4 Argon", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
+	{interactions.ModelGeminiNanoBanana21, "Gemini Nano Banana 2.1", []interactions.ThinkingLevel{interactions.ThinkingLevelMinimal, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
 }
 
+var imageModels = []interactions.Model{interactions.ModelGeminiNanoBanana21}
+
+var imageAspectRatios = []interactions.ImageResponseFormatAspectRatio{"1:8", "1:4", "9:16", "2:3", "3:4", "4:5", "1:1", "5:4", "4:3", "3:2", "16:9", "21:9", "4:1", "8:1"}
+
+var imageSizes = []interactions.ImageResponseFormatImageSize{"1K", "2K", "4K"}
+
 var geminiToggles = []struct {
-	customID string
-	label    string
-	field    func(*userSettings) *bool
+	customID       string
+	label          string
+	field          func(*userSettings) *bool
+	textModelsOnly bool
 }{
-	{"geminiToggleSearch", "Google Search", func(us *userSettings) *bool { return &us.Search }},
-	{"geminiToggleCode", "Code execution", func(us *userSettings) *bool { return &us.Code }},
-	{"geminiToggleUrlContext", "URL context", func(us *userSettings) *bool { return &us.URLContext }},
-	{"geminiToggleMarkdown", "Force markdown", func(us *userSettings) *bool { return &us.Markdown }},
+	{"geminiToggleSearch", "Google Search", func(us *userSettings) *bool { return &us.Search }, false},
+	{"geminiToggleCode", "Code execution", func(us *userSettings) *bool { return &us.Code }, true},
+	{"geminiToggleUrlContext", "URL context", func(us *userSettings) *bool { return &us.URLContext }, true},
+	{"geminiToggleMarkdown", "Force markdown", func(us *userSettings) *bool { return &us.Markdown }, false},
 }
 
 var markdownRenderer = goldmark.New(
@@ -278,12 +288,14 @@ type interactionFailure struct {
 }
 
 type userSettings struct {
-	Search        bool                       `json:"search"`
-	Code          bool                       `json:"code"`
-	URLContext    bool                       `json:"url_context"`
-	Markdown      bool                       `json:"markdown"`
-	Model         interactions.Model         `json:"model"`
-	ThinkingLevel interactions.ThinkingLevel `json:"thinking_level"`
+	Search        bool                                        `json:"search"`
+	Code          bool                                        `json:"code"`
+	URLContext    bool                                        `json:"url_context"`
+	Markdown      bool                                        `json:"markdown"`
+	Model         interactions.Model                          `json:"model"`
+	ThinkingLevel interactions.ThinkingLevel                  `json:"thinking_level"`
+	AspectRatio   interactions.ImageResponseFormatAspectRatio `json:"aspect_ratio"`
+	ImageSize     interactions.ImageResponseFormatImageSize   `json:"image_size"`
 }
 
 var (
@@ -311,6 +323,8 @@ func init() {
 	}
 	registerComponentHandler(modelMenuID, geminiSettingsComponentHandler)
 	registerComponentHandler(thinkingMenuID, geminiSettingsComponentHandler)
+	registerComponentHandler(aspectRatioMenuID, geminiSettingsComponentHandler)
+	registerComponentHandler(imageSizeMenuID, geminiSettingsComponentHandler)
 }
 
 func geminiMsgCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
@@ -345,7 +359,7 @@ func geminiMsgCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
 		editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), err.Error(), false)
 		return
 	}
-	editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), text, shouldRender(us, text))
+	editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), text, shouldRender(us, text), generatedImages(turnSteps)...)
 	appendHistory(m.ChannelID, msg.ID).resolve(turnSteps)
 }
 
@@ -600,6 +614,7 @@ func runTurn(ctx context.Context, s *discordgo.Session, guildID string, input []
 		Tools:             enabledTools(us),
 		Stream:            genai.Ptr(true),
 		GenerationConfig:  generationConfig(us),
+		ResponseFormat:    responseFormat(us),
 	}
 
 	var answerText strings.Builder
@@ -909,6 +924,12 @@ func (us *userSettings) normalize() {
 	if us.ThinkingLevel != "" && !slices.Contains(thinkingLevels(us.Model), us.ThinkingLevel) {
 		us.ThinkingLevel = ""
 	}
+	if us.AspectRatio != "" && !slices.Contains(imageAspectRatios, us.AspectRatio) {
+		us.AspectRatio = ""
+	}
+	if us.ImageSize != "" && !slices.Contains(imageSizes, us.ImageSize) {
+		us.ImageSize = ""
+	}
 }
 
 func loadSettings(ctx context.Context, channelID, userID string) (userSettings, bool, error) {
@@ -945,6 +966,15 @@ func mentionSettings(channelID, userID string) userSettings {
 }
 
 func enabledTools(us userSettings) []interactions.Tool {
+	if isImageModel(us.Model) {
+		if !us.Search {
+			return nil
+		}
+		return []interactions.Tool{interactions.NewTool(interactions.GoogleSearch{SearchTypes: []interactions.GoogleSearchSearchType{
+			interactions.GoogleSearchSearchTypeWebSearch,
+			interactions.GoogleSearchSearchTypeImageSearch,
+		}})}
+	}
 	var tools []interactions.Tool
 	for _, function := range geminiFunctions {
 		tools = append(tools, interactions.NewTool(function))
@@ -1042,6 +1072,14 @@ func applySetting(us *userSettings, customID string, values []string) {
 		if len(values) > 0 {
 			setThinkingLevel(us, values[0])
 		}
+	case aspectRatioMenuID:
+		if len(values) > 0 {
+			setAspectRatio(us, values[0])
+		}
+	case imageSizeMenuID:
+		if len(values) > 0 {
+			setImageSize(us, values[0])
+		}
 	default:
 		for _, t := range geminiToggles {
 			if t.customID == customID {
@@ -1053,8 +1091,12 @@ func applySetting(us *userSettings, customID string, values []string) {
 }
 
 func settingsComponents(us userSettings) []discordgo.MessageComponent {
+	image := isImageModel(us.Model)
 	buttons := make([]discordgo.MessageComponent, 0, len(geminiToggles))
 	for _, t := range geminiToggles {
+		if image && t.textModelsOnly {
+			continue
+		}
 		on := *t.field(&us)
 		style := discordgo.DangerButton
 		if on {
@@ -1067,14 +1109,22 @@ func settingsComponents(us userSettings) []discordgo.MessageComponent {
 		})
 	}
 
-	return []discordgo.MessageComponent{
+	components := []discordgo.MessageComponent{
 		discordgo.TextDisplay{Content: settingsHeading},
 		discordgo.TextDisplay{Content: "**Model**"},
 		discordgo.ActionsRow{Components: []discordgo.MessageComponent{modelMenu(us)}},
 		discordgo.TextDisplay{Content: "**Thinking level**"},
-		discordgo.ActionsRow{Components: []discordgo.MessageComponent{thinkingMenu(us)}},
-		discordgo.ActionsRow{Components: buttons},
+		discordgo.ActionsRow{Components: []discordgo.MessageComponent{settingMenu(thinkingMenuID, thinkingLevels(us.Model), us.ThinkingLevel)}},
 	}
+	if image {
+		components = append(components,
+			discordgo.TextDisplay{Content: "**Aspect ratio**"},
+			discordgo.ActionsRow{Components: []discordgo.MessageComponent{settingMenu(aspectRatioMenuID, imageAspectRatios, us.AspectRatio)}},
+			discordgo.TextDisplay{Content: "**Image size**"},
+			discordgo.ActionsRow{Components: []discordgo.MessageComponent{settingMenu(imageSizeMenuID, imageSizes, us.ImageSize)}},
+		)
+	}
+	return append(components, discordgo.ActionsRow{Components: buttons})
 }
 
 func modelMenu(us userSettings) discordgo.SelectMenu {
@@ -1095,22 +1145,22 @@ func modelMenu(us userSettings) discordgo.SelectMenu {
 	}
 }
 
-func thinkingMenu(us userSettings) discordgo.SelectMenu {
+func settingMenu[T ~string](customID string, values []T, selected T) discordgo.SelectMenu {
 	options := []discordgo.SelectMenuOption{{
 		Label:   "Default",
-		Value:   defaultThinkingLevel,
-		Default: us.ThinkingLevel == "",
+		Value:   defaultOptionValue,
+		Default: selected == "",
 	}}
-	for _, level := range thinkingLevels(us.Model) {
+	for _, value := range values {
 		options = append(options, discordgo.SelectMenuOption{
-			Label:   strings.ToUpper(string(level)[:1]) + string(level)[1:],
-			Value:   string(level),
-			Default: level == us.ThinkingLevel,
+			Label:   strings.ToUpper(string(value)[:1]) + string(value)[1:],
+			Value:   string(value),
+			Default: value == selected,
 		})
 	}
 	return discordgo.SelectMenu{
 		MenuType:  discordgo.StringSelectMenu,
-		CustomID:  thinkingMenuID,
+		CustomID:  customID,
 		MinValues: genai.Ptr(1),
 		MaxValues: 1,
 		Options:   options,
@@ -1126,6 +1176,10 @@ func thinkingLevels(model interactions.Model) []interactions.ThinkingLevel {
 	return nil
 }
 
+func isImageModel(model interactions.Model) bool {
+	return slices.Contains(imageModels, model)
+}
+
 func setModel(us *userSettings, value string) {
 	if model := interactions.Model(value); thinkingLevels(model) != nil {
 		us.Model = model
@@ -1135,6 +1189,16 @@ func setModel(us *userSettings, value string) {
 
 func setThinkingLevel(us *userSettings, value string) {
 	us.ThinkingLevel = interactions.ThinkingLevel(value)
+	us.normalize()
+}
+
+func setAspectRatio(us *userSettings, value string) {
+	us.AspectRatio = interactions.ImageResponseFormatAspectRatio(value)
+	us.normalize()
+}
+
+func setImageSize(us *userSettings, value string) {
+	us.ImageSize = interactions.ImageResponseFormatImageSize(value)
 	us.normalize()
 }
 
@@ -1210,6 +1274,23 @@ func generationConfig(us userSettings) *interactions.GenerationConfig {
 	return config
 }
 
+func responseFormat(us userSettings) *interactions.CreateModelInteractionResponseFormat {
+	if !isImageModel(us.Model) {
+		return nil
+	}
+	image := interactions.ImageResponseFormat{}
+	if us.AspectRatio != "" {
+		image.AspectRatio = us.AspectRatio.ToPointer()
+	}
+	if us.ImageSize != "" {
+		image.ImageSize = us.ImageSize.ToPointer()
+	}
+	return genai.Ptr(interactions.NewCreateModelInteractionResponseFormat([]interactions.ResponseFormat{
+		interactions.NewResponseFormat(interactions.TextResponseFormat{}),
+		interactions.NewResponseFormat(image),
+	}))
+}
+
 func modelSubtext(us userSettings) string {
 	level := "default"
 	if us.ThinkingLevel != "" {
@@ -1238,7 +1319,34 @@ func shouldRender(us userSettings, text string) bool {
 	return text != "" && (us.Markdown || len(text) > maxEmbedLength)
 }
 
-func editMessage(s *discordgo.Session, ref msgRef, subtext, text string, render bool) {
+func generatedImages(steps []interactions.Step) []*discordgo.File {
+	var files []*discordgo.File
+	for _, step := range steps {
+		for _, content := range step.ModelOutputStep.GetContent() {
+			image := content.ImageContent
+			if image == nil || image.Data == nil {
+				continue
+			}
+			data, err := base64.StdEncoding.DecodeString(*image.Data)
+			if err != nil {
+				log.Println("Error decoding generated image", err)
+				continue
+			}
+			mimeType := interactions.ImageContentMimeTypeImagePng
+			if image.MimeType != nil {
+				mimeType = *image.MimeType
+			}
+			files = append(files, &discordgo.File{
+				Name:        fmt.Sprintf("image-%d.%s", len(files)+1, strings.TrimPrefix(string(mimeType), "image/")),
+				ContentType: string(mimeType),
+				Reader:      bytes.NewReader(data),
+			})
+		}
+	}
+	return files
+}
+
+func editMessage(s *discordgo.Session, ref msgRef, subtext, text string, render bool, images ...*discordgo.File) {
 	if ref.messageID == "" {
 		return
 	}
@@ -1274,9 +1382,13 @@ func editMessage(s *discordgo.Session, ref msgRef, subtext, text string, render 
 			Color:       embedColor,
 		}}
 	}
+	edit.Files = append(edit.Files, images...)
 
 	if _, err := s.ChannelMessageEditComplex(edit); err != nil {
 		log.Println("Error editing message", err)
+		if len(images) > 0 {
+			editMessage(s, ref, subtext+"\n-# ⚠️ couldn't attach the image: "+err.Error(), text, render)
+		}
 	}
 }
 
