@@ -42,7 +42,7 @@ import (
 
 const (
 	defaultModel           = interactions.ModelGemini4Neon
-	fallbackModel          = interactions.ModelGemini35FlashLite
+	fallbackModel          = interactions.ModelGemini38Flash
 	fallbackThinkingLevel  = interactions.ThinkingLevelLow
 	maxMsgLength           = 2000
 	maxEmbedLength         = 4096
@@ -267,6 +267,17 @@ type msgRef struct {
 	messageID string
 }
 
+type fallbackReply struct {
+	s       *discordgo.Session
+	replyTo *discordgo.MessageReference
+	start   time.Time
+
+	mu     sync.Mutex
+	ref    msgRef
+	cancel context.CancelFunc
+	done   bool
+}
+
 type historyEntry struct {
 	msgID string
 	ready chan struct{}
@@ -352,8 +363,9 @@ func geminiMsgCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 	answer := msgRef{channelID: m.ChannelID, messageID: msg.ID}
+	fallback := &fallbackReply{s: s, replyTo: msg.Reference(), start: startTime}
 
-	text, turnSteps, totalTokens, err := generateResponse(context.Background(), s, m.ChannelID, m.GuildID, m.ID, answer, &thoughtsThread{answer: answer}, &us)
+	text, turnSteps, totalTokens, err := generateResponse(context.Background(), s, m.ChannelID, m.GuildID, m.ID, answer, &thoughtsThread{answer: answer}, us, fallback)
 	if err != nil {
 		log.Println("Error generating response", err)
 		editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), err.Error(), false)
@@ -361,6 +373,7 @@ func geminiMsgCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 	editMessage(s, answer, doneSubtext(us, time.Since(startTime), totalTokens), text, shouldRender(us, text), generatedImages(turnSteps)...)
 	appendHistory(m.ChannelID, msg.ID).resolve(turnSteps)
+	fallback.discard()
 }
 
 func geminiMsgUpdateHandler(s *discordgo.Session, m *discordgo.MessageUpdate) {
@@ -563,6 +576,14 @@ func updateHistory(channelID, msgID string) *historyEntry {
 	return nil
 }
 
+func removeHistory(channelID, msgID string) {
+	historyMu.Lock()
+	defer historyMu.Unlock()
+	history[channelID] = slices.DeleteFunc(history[channelID], func(e *historyEntry) bool {
+		return e.msgID == msgID
+	})
+}
+
 func clearHistory(channelID string) {
 	historyMu.Lock()
 	defer historyMu.Unlock()
@@ -592,30 +613,89 @@ func compareSnowflakes(a, b string) int {
 	return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
 }
 
-func generateResponse(ctx context.Context, s *discordgo.Session, channelID, guildID, mentionID string, answer msgRef, thoughts *thoughtsThread, us *userSettings) (string, []interactions.Step, int, error) {
+func generateResponse(ctx context.Context, s *discordgo.Session, channelID, guildID, mentionID string, answer msgRef, thoughts *thoughtsThread, us userSettings, fallback *fallbackReply) (string, []interactions.Step, int, error) {
 	input := channelHistory(channelID, mentionID)
-	text, turn, tokens, err := runTurn(ctx, s, guildID, input, answer, thoughts, *us, maxInteractionAttempts)
-	if !errors.As(err, new(interactionFailure)) {
-		return text, turn, tokens, err
+	startFallback := func() {}
+	if !isImageModel(us.Model) {
+		startFallback = sync.OnceFunc(func() { go fallback.run(ctx, guildID, input, us) })
 	}
-	log.Printf("Falling back from %s to %s: %v", us.Model, fallbackModel, err)
-	us.Model, us.ThinkingLevel = fallbackModel, fallbackThinkingLevel
-	editMessage(s, answer, thinkingSubtext(*us, 0), "", false)
-	text, turn, fallbackTokens, err := runTurn(ctx, s, guildID, input, answer, thoughts, *us, 1)
-	return text, turn, tokens + fallbackTokens, err
+	return runTurn(ctx, s, guildID, input, answer, thoughts, us, startFallback)
 }
 
-func runTurn(ctx context.Context, s *discordgo.Session, guildID string, input []interactions.Step, answer msgRef, thoughts *thoughtsThread, us userSettings, attempts int) (string, []interactions.Step, int, error) {
-	create := interactions.CreateModelInteraction{
+func (f *fallbackReply) run(ctx context.Context, guildID string, input []interactions.Step, us userSettings) {
+	log.Printf("Falling back from %s to %s", us.Model, fallbackModel)
+	us.Model, us.ThinkingLevel = fallbackModel, fallbackThinkingLevel
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	f.mu.Lock()
+	if f.done {
+		f.mu.Unlock()
+		return
+	}
+	f.cancel = cancel
+	msg, err := f.s.ChannelMessageSendComplex(f.replyTo.ChannelID, &discordgo.MessageSend{
+		Content:         thinkingSubtext(us, 0),
+		Reference:       f.replyTo,
+		AllowedMentions: &discordgo.MessageAllowedMentions{},
+	})
+	if err == nil {
+		f.ref = msgRef{channelID: f.replyTo.ChannelID, messageID: msg.ID}
+	}
+	f.mu.Unlock()
+	if err != nil {
+		log.Println("Error sending fallback message", err)
+		return
+	}
+
+	text, turn, tokens, err := fallbackTurn(ctx, f.s, guildID, input, us)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.done {
+		return
+	}
+	subtext := doneSubtext(us, time.Since(f.start), tokens)
+	if err != nil {
+		log.Println("Error generating fallback response", err)
+		editMessage(f.s, f.ref, subtext, err.Error(), false)
+		return
+	}
+	editMessage(f.s, f.ref, subtext, text, shouldRender(us, text))
+	appendHistory(f.ref.channelID, f.ref.messageID).resolve(turn)
+}
+
+func (f *fallbackReply) discard() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.done = true
+	if f.cancel != nil {
+		f.cancel()
+	}
+	if f.ref.messageID == "" {
+		return
+	}
+	if err := f.s.ChannelMessageDelete(f.ref.channelID, f.ref.messageID); err != nil {
+		log.Println("Error deleting fallback message", err)
+	}
+	removeHistory(f.ref.channelID, f.ref.messageID)
+}
+
+func newInteraction(s *discordgo.Session, input []interactions.Step, us userSettings) interactions.CreateModelInteraction {
+	return interactions.CreateModelInteraction{
 		Model:             us.Model,
 		Input:             genai.Ptr(interactions.NewInteractionsInput(input)),
 		SystemInstruction: genai.Ptr(fmt.Sprintf(systemInstructionFmt, s.State.User.ID, delimiter)),
 		SafetySettings:    safetySettings,
 		Tools:             enabledTools(us),
-		Stream:            genai.Ptr(true),
 		GenerationConfig:  generationConfig(us),
 		ResponseFormat:    responseFormat(us),
 	}
+}
+
+func runTurn(ctx context.Context, s *discordgo.Session, guildID string, input []interactions.Step, answer msgRef, thoughts *thoughtsThread, us userSettings, failed func()) (string, []interactions.Step, int, error) {
+	create := newInteraction(s, input, us)
+	create.Stream = genai.Ptr(true)
 
 	var answerText strings.Builder
 	var totalTokens int
@@ -624,7 +704,7 @@ func runTurn(ctx context.Context, s *discordgo.Session, guildID string, input []
 		var interactionID, text string
 		var steps []interactions.Step
 		subtext := thinkingSubtext(us, 0)
-		err := retryInteraction(ctx, attempts, func() (err error) {
+		err := retryInteraction(ctx, maxInteractionAttempts, func() (err error) {
 			var tokens int
 			interactionID, text, tokens, err = streamInteraction(ctx, s, create, answer, thoughts, us, subtext)
 			totalTokens += tokens
@@ -635,6 +715,7 @@ func runTurn(ctx context.Context, s *discordgo.Session, guildID string, input []
 		}, func(n int) {
 			subtext = thinkingSubtext(us, n)
 			editMessage(s, answer, subtext, "", false)
+			failed()
 		})
 		answerText.WriteString(text)
 		if err != nil {
@@ -643,13 +724,7 @@ func runTurn(ctx context.Context, s *discordgo.Session, guildID string, input []
 
 		steps = roundSteps(steps)
 		turn = append(turn, steps...)
-		var results []interactions.Step
-		for _, step := range steps {
-			if call := step.FunctionCallStep; call != nil {
-				log.Printf("Calling function %s", call.Name)
-				results = append(results, interactions.NewStep(functionResult(ctx, s, guildID, call)))
-			}
-		}
+		results := callFunctions(ctx, s, guildID, steps)
 		if len(results) == 0 {
 			return answerText.String(), turn, totalTokens, nil
 		}
@@ -658,6 +733,66 @@ func runTurn(ctx context.Context, s *discordgo.Session, guildID string, input []
 		create.PreviousInteractionID = genai.Ptr(interactionID)
 		create.Input = genai.Ptr(interactions.NewInteractionsInput(results))
 	}
+}
+
+func fallbackTurn(ctx context.Context, s *discordgo.Session, guildID string, input []interactions.Step, us userSettings) (string, []interactions.Step, int, error) {
+	create := newInteraction(s, input, us)
+	create.GenerationConfig.ThinkingSummaries = nil
+
+	var text strings.Builder
+	var totalTokens int
+	var turn []interactions.Step
+	for {
+		res, err := clients.GeminiClient.Interactions.Create(ctx, operations.CreateInteractionRequest{Body: operations.NewCreateInteractionRequestBody(create)}, noRetries)
+		if err != nil {
+			return "", nil, totalTokens, err
+		}
+		interaction := res.Interaction
+		if interaction == nil {
+			return "", nil, totalTokens, errors.New("Server did not return an interaction")
+		}
+		if tokens := interaction.GetUsage().GetTotalTokens(); tokens != nil {
+			totalTokens += *tokens
+		}
+		if interaction.GetStatus() == interactions.InteractionStatusFailed {
+			return "", nil, totalTokens, interactionError(interaction.GetErrors())
+		}
+
+		steps := roundSteps(interaction.GetSteps())
+		text.WriteString(outputText(steps))
+		turn = append(turn, steps...)
+		results := callFunctions(ctx, s, guildID, steps)
+		if len(results) == 0 {
+			return text.String(), turn, totalTokens, nil
+		}
+		turn = append(turn, results...)
+
+		create.PreviousInteractionID = interaction.GetID()
+		create.Input = genai.Ptr(interactions.NewInteractionsInput(results))
+	}
+}
+
+func callFunctions(ctx context.Context, s *discordgo.Session, guildID string, steps []interactions.Step) []interactions.Step {
+	var results []interactions.Step
+	for _, step := range steps {
+		if call := step.FunctionCallStep; call != nil {
+			log.Printf("Calling function %s", call.Name)
+			results = append(results, interactions.NewStep(functionResult(ctx, s, guildID, call)))
+		}
+	}
+	return results
+}
+
+func outputText(steps []interactions.Step) string {
+	var text strings.Builder
+	for _, step := range steps {
+		for _, content := range step.ModelOutputStep.GetContent() {
+			if content.TextContent != nil {
+				text.WriteString(content.TextContent.Text)
+			}
+		}
+	}
+	return text.String()
 }
 
 var (
@@ -1296,11 +1431,7 @@ func modelSubtext(us userSettings) string {
 	if us.ThinkingLevel != "" {
 		level = string(us.ThinkingLevel)
 	}
-	subtext := fmt.Sprintf("🤖 %s    🧠 %s", us.Model, level)
-	if us.Model == fallbackModel {
-		subtext = "↪️ fell back    " + subtext
-	}
-	return subtext
+	return fmt.Sprintf("🤖 %s    🧠 %s", us.Model, level)
 }
 
 func thinkingSubtext(us userSettings, retries int) string {
