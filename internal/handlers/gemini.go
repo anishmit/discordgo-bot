@@ -43,7 +43,7 @@ import (
 const (
 	defaultModel           = interactions.ModelGemini4Neon
 	fallbackModel          = interactions.ModelGemini35FlashLite
-	fallbackThinkingLevel  = interactions.ThinkingLevelMinimal
+	fallbackThinkingLevel  = interactions.ThinkingLevelHigh
 	maxMsgLength           = 2000
 	maxEmbedLength         = 4096
 	embedColor             = 0xffffff
