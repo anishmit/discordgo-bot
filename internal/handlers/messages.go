@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"log"
+	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -16,6 +19,14 @@ const (
 	messageSyncInterval  = 5 * time.Minute
 	channelMessagesLimit = 100
 )
+
+// channelMessage is the part of a fetched message the bot reads. discordgo fails to decode a whole page
+// of messages when one has a component type it doesn't know yet, so the components are left out.
+type channelMessage struct {
+	ID      string          `json:"id"`
+	Content string          `json:"content"`
+	Author  *discordgo.User `json:"author"`
+}
 
 var messageSyncOnce sync.Once
 
@@ -44,7 +55,7 @@ func syncMessages(ctx context.Context, s *discordgo.Session) {
 
 	var inserted int64
 	for {
-		msgs, err := s.ChannelMessages(channelID, channelMessagesLimit, "", strconv.FormatInt(afterID, 10), "")
+		msgs, err := channelMessagesAfter(s, channelID, strconv.FormatInt(afterID, 10))
 		if err != nil {
 			log.Println("Error fetching channel messages", err)
 			break
@@ -91,4 +102,16 @@ func syncMessages(ctx context.Context, s *discordgo.Session) {
 	if inserted > 0 {
 		log.Printf("Synced %d new message(s)", inserted)
 	}
+}
+
+func channelMessagesAfter(s *discordgo.Session, channelID, afterID string) ([]channelMessage, error) {
+	endpoint := discordgo.EndpointChannelMessages(channelID)
+	query := url.Values{"limit": {strconv.Itoa(channelMessagesLimit)}, "after": {afterID}}
+	body, err := s.RequestWithBucketID(http.MethodGet, endpoint+"?"+query.Encode(), nil, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	var msgs []channelMessage
+	err = json.Unmarshal(body, &msgs)
+	return msgs, err
 }

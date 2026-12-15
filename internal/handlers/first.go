@@ -184,14 +184,14 @@ func runMidnightResults(s *discordgo.Session, midnight time.Time) {
 	end := midnight.Add(resultsWindow)
 	time.Sleep(time.Until(end))
 
-	msgs, err := s.ChannelMessages(channelID, channelMessagesLimit, "", snowflakeForTime(midnight.Add(-resultsWindow)), "")
+	msgs, err := channelMessagesAfter(s, channelID, snowflakeForTime(midnight.Add(-resultsWindow)))
 	if err != nil {
 		log.Println("Error fetching results messages", err)
 		return
 	}
 
 	type result struct {
-		msg    *discordgo.Message
+		msg    channelMessage
 		offset time.Duration
 	}
 	var results []result
