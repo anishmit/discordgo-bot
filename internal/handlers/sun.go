@@ -163,23 +163,23 @@ func sunStatus(e sun.Event, zone *time.Location) string {
 	at := e.Time.In(zone).Format("3:04 pm")
 	switch e.Kind {
 	case sun.AstronomicalDawn:
-		return "🌌 Astronomical twilight starts " + at
+		return "🌌 Astro dawn " + at
 	case sun.NauticalDawn:
-		return "⚓ Nautical twilight starts " + at
+		return "⚓ Nautical dawn " + at
 	case sun.CivilDawn:
-		return "🌄 Civil twilight starts " + at
+		return "🌄 Civil dawn " + at
 	case sun.Sunrise:
-		return fmt.Sprintf("🌅 Sunrise %s %s %.0f°", at, compassArrow(e.Azimuth), e.Azimuth)
+		return fmt.Sprintf("🌅 Sunrise %s %s%.0f°", at, compassArrow(e.Azimuth), e.Azimuth)
 	case sun.SolarNoon:
-		return fmt.Sprintf("☀️ Solar noon %s · %.1f° high · %.3fM mi", at, e.Altitude, e.Distance*milesPerAU/1e6)
+		return fmt.Sprintf("☀️ Noon %s %.1f° %.3fM mi", at, e.Altitude, e.Distance*milesPerAU/1e6)
 	case sun.Sunset:
-		return fmt.Sprintf("🌇 Sunset %s %s %.0f°", at, compassArrow(e.Azimuth), e.Azimuth)
+		return fmt.Sprintf("🌇 Sunset %s %s%.0f°", at, compassArrow(e.Azimuth), e.Azimuth)
 	case sun.CivilDusk:
-		return "🌆 Civil twilight ends " + at
+		return "🌆 Civil dusk " + at
 	case sun.NauticalDusk:
-		return "⚓ Nautical twilight ends " + at
+		return "⚓ Nautical dusk " + at
 	default:
-		return "🌌 Astronomical twilight ends " + at
+		return "🌌 Astro dusk " + at
 	}
 }
 
