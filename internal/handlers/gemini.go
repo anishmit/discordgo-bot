@@ -42,8 +42,8 @@ import (
 
 const (
 	defaultModel           = interactions.ModelGemini4Neon
-	fallbackModel          = interactions.ModelGemini35FlashLite
-	fallbackThinkingLevel  = interactions.ThinkingLevelHigh
+	fallbackModel          = interactions.ModelGemini38Flash
+	fallbackThinkingLevel  = interactions.ThinkingLevelLow
 	maxMsgLength           = 2000
 	maxEmbedLength         = 4096
 	embedColor             = 0xffffff
@@ -75,7 +75,6 @@ var geminiModels = []struct {
 	{interactions.ModelGemini4Carbon, "Gemini 4 Carbon", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
 	{interactions.ModelGemini4Neon, "Gemini 4 Neon", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh, interactions.ThinkingLevelXhigh}},
 	{interactions.ModelGemini4Hydrogen, "Gemini 4 Hydrogen", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh, interactions.ThinkingLevelXhigh}},
-	{interactions.ModelGemini4Argon, "Gemini 4 Argon", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
 	{interactions.ModelGeminiNanoBanana21, "Gemini Nano Banana 2.1", []interactions.ThinkingLevel{interactions.ThinkingLevelMinimal, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
 }
 
