@@ -7,13 +7,14 @@ import (
 )
 
 var (
-	commandHandlers = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
-	componentHandlers = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
-	messageCreateHandlers []func(s *discordgo.Session, m *discordgo.MessageCreate)
-	messageUpdateHandlers []func(s *discordgo.Session, m *discordgo.MessageUpdate)
-	messageDeleteHandlers []func(s *discordgo.Session, m *discordgo.MessageDelete)
+	commandHandlers           = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
+	componentHandlers         = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
+	autocompleteHandlers      = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
+	messageCreateHandlers     []func(s *discordgo.Session, m *discordgo.MessageCreate)
+	messageUpdateHandlers     []func(s *discordgo.Session, m *discordgo.MessageUpdate)
+	messageDeleteHandlers     []func(s *discordgo.Session, m *discordgo.MessageDelete)
 	messageDeleteBulkHandlers []func(s *discordgo.Session, m *discordgo.MessageDeleteBulk)
-	readyHandlers []func(s *discordgo.Session, r *discordgo.Ready)
+	readyHandlers             []func(s *discordgo.Session, r *discordgo.Ready)
 )
 
 func registerCommandHandler(name string, handler func(s *discordgo.Session, i *discordgo.InteractionCreate)) {
@@ -22,6 +23,10 @@ func registerCommandHandler(name string, handler func(s *discordgo.Session, i *d
 
 func registerComponentHandler(name string, handler func(s *discordgo.Session, i *discordgo.InteractionCreate)) {
 	componentHandlers[name] = handler
+}
+
+func registerAutocompleteHandler(name string, handler func(s *discordgo.Session, i *discordgo.InteractionCreate)) {
+	autocompleteHandlers[name] = handler
 }
 
 func registerMessageCreateHandler(handler func(s *discordgo.Session, m *discordgo.MessageCreate)) {
@@ -52,6 +57,10 @@ func OnInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	} else if i.Type == discordgo.InteractionMessageComponent {
 		name, _, _ := strings.Cut(i.MessageComponentData().CustomID, ":")
 		if h, ok := componentHandlers[name]; ok {
+			h(s, i)
+		}
+	} else if i.Type == discordgo.InteractionApplicationCommandAutocomplete {
+		if h, ok := autocompleteHandlers[i.ApplicationCommandData().Name]; ok {
 			h(s, i)
 		}
 	}

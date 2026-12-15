@@ -81,6 +81,27 @@ var globalCommands = []*discordgo.ApplicationCommand{
 		},
 	},
 	{
+		Name:        "sun",
+		Description: "Sun times in the bot's status",
+		Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "location",
+				Description: "Change the place the status shows sun times for",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:         discordgo.ApplicationCommandOptionString,
+						Name:         "place",
+						Description:  "City or town",
+						Required:     true,
+						Autocomplete: true,
+						MaxLength:    100,
+					},
+				},
+			},
+		},
+	},
+	{
 		Name:        "yt",
 		Description: "Play YouTube videos in a voice channel",
 		Contexts:    &[]discordgo.InteractionContextType{discordgo.InteractionContextGuild},

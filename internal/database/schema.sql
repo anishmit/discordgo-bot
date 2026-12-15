@@ -172,6 +172,20 @@ CREATE TABLE public.messages (
 
 
 --
+-- Name: sun_location; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sun_location (
+    id boolean DEFAULT true NOT NULL,
+    name text NOT NULL,
+    latitude double precision NOT NULL,
+    longitude double precision NOT NULL,
+    timezone text NOT NULL,
+    CONSTRAINT sun_location_id_check CHECK (id)
+);
+
+
+--
 -- Name: tracked_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -237,6 +251,14 @@ ALTER TABLE ONLY public.message_logs
 
 ALTER TABLE ONLY public.messages
     ADD CONSTRAINT messages_pkey PRIMARY KEY (message_id);
+
+
+--
+-- Name: sun_location sun_location_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sun_location
+    ADD CONSTRAINT sun_location_pkey PRIMARY KEY (id);
 
 
 --
