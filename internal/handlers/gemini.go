@@ -75,10 +75,10 @@ var geminiModels = []struct {
 	{interactions.ModelGemini4Carbon, "Gemini 4 Carbon", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
 	{interactions.ModelGemini4Neon, "Gemini 4 Neon", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh, interactions.ThinkingLevelXhigh}},
 	{interactions.ModelGemini4Hydrogen, "Gemini 4 Hydrogen", []interactions.ThinkingLevel{interactions.ThinkingLevelLow, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh, interactions.ThinkingLevelXhigh}},
-	{interactions.ModelGeminiNanoBanana21, "Gemini Nano Banana 2.1", []interactions.ThinkingLevel{interactions.ThinkingLevelMinimal, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
+	{interactions.ModelGeminiNanoBanana3, "Gemini Nano Banana 3", []interactions.ThinkingLevel{interactions.ThinkingLevelMinimal, interactions.ThinkingLevelMedium, interactions.ThinkingLevelHigh}},
 }
 
-var imageModels = []interactions.Model{interactions.ModelGeminiNanoBanana21}
+var imageModels = []interactions.Model{interactions.ModelGeminiNanoBanana3}
 
 var imageAspectRatios = []interactions.ImageResponseFormatAspectRatio{"1:8", "1:4", "9:16", "2:3", "3:4", "4:5", "1:1", "5:4", "4:3", "3:2", "16:9", "21:9", "4:1", "8:1"}
 
@@ -1215,6 +1215,10 @@ func defaultUserSettings() userSettings {
 }
 
 func (us *userSettings) normalize() {
+	// Nano Banana 3 replaced 2.1, so settings saved with 2.1 keep making images.
+	if us.Model == interactions.ModelGeminiNanoBanana21 {
+		us.Model = interactions.ModelGeminiNanoBanana3
+	}
 	if thinkingLevels(us.Model) == nil {
 		us.Model = defaultModel
 	}
