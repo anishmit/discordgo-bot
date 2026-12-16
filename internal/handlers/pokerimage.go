@@ -156,8 +156,7 @@ func pokerInitial(name string) string {
 	return "?"
 }
 
-// tableView is the table as viewer sees it: sitting at the bottom, with their own cards face up. A viewer of -1
-// isn't playing and sees neither player's cards.
+// tableView is the table as viewer sees it: sitting at the bottom, with their own cards face up.
 func (t *pokerTable) tableView(viewer int) pokerTableView {
 	g := t.game
 	small, big := g.Blinds()
@@ -169,13 +168,10 @@ func (t *pokerTable) tableView(viewer int) pokerTableView {
 		BlindsUp: g.BlindsRose(),
 		Board:    pokerCardViews(g.Board...),
 		Slots:    make([]struct{}, 5-len(g.Board)),
+		Holding:  pokerCapitalize(poker.Describe(g.Seats[viewer].Cards, g.Board)),
 		Last:     t.lastView(g.Last),
 	}
-	if viewer >= 0 {
-		view.Holding = pokerCapitalize(poker.Describe(g.Seats[viewer].Cards, g.Board))
-	}
-	bottom := max(viewer, 0)
-	for _, seat := range [2]int{1 - bottom, bottom} {
+	for _, seat := range [2]int{1 - viewer, viewer} {
 		s := g.Seats[seat]
 		v := pokerSeatView{
 			Seat:    seat,
@@ -188,13 +184,10 @@ func (t *pokerTable) tableView(viewer int) pokerTableView {
 			AllIn:   s.Stack == 0,
 			Dealer:  seat == g.Button,
 			Turn:    seat == g.ToAct,
-			Hidden:  seat != viewer,
-		}
-		if seat == bottom {
-			v.Side = "bottom"
+			Hidden:  true,
 		}
 		if seat == viewer {
-			v.Cards = pokerCardViews(s.Cards[:]...)
+			v.Side, v.Hidden, v.Cards = "bottom", false, pokerCardViews(s.Cards[:]...)
 		}
 		for _, m := range slices.Backward(g.Moves) {
 			if m.Street != g.Street {
