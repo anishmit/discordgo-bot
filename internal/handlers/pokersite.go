@@ -687,7 +687,7 @@ func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int) pokerHandRow
 				Text:    text,
 				Holding: poker.Describe(h.Cards[spot.Seat], spot.Board),
 				Color:   pokerPlayerColor[spot.Seat],
-				Math:    pokerMathOf(pokerOddsOf(h, spots[k]), name(spot.Seat), name(1-spot.Seat)),
+				Math:    pokerMathOf(pokerOddsOf(h, spots, k), name(spot.Seat), name(1-spot.Seat)),
 			}
 			if street == poker.Preflop {
 				move.Rank = pokerTop(poker.StartingRank(h.Cards[spot.Seat]))

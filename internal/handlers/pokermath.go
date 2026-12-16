@@ -15,11 +15,26 @@ type pokerOdds struct {
 	Random, Real poker.Tally
 	// Outs counts the next cards that would put a player who's behind ahead, out of the Unseen cards that can come.
 	Outs, Unseen int
+	// Chart is what the push/fold Nash chart does with the hand, when this is the button's first move or the big
+	// blind's answer to a shove, with 20 big blinds or less. Facing says it's the big blind's answer, and Effective
+	// is the smaller stack as the hand began, which a shove raises to.
+	Chart     *poker.PushFold
+	Facing    bool
+	Effective int
 }
 
-func pokerOddsOf(h *poker.Result, s poker.Spot) pokerOdds {
+func pokerOddsOf(h *poker.Result, spots []poker.Spot, k int) pokerOdds {
+	s := spots[k]
 	odds := pokerOdds{Spot: s, Big: h.Big, Random: poker.VersusRandom(h.Cards[s.Seat], s.Board), Real: poker.Versus(h.Cards[s.Seat], h.Cards[1-s.Seat], s.Board)}
 	odds.Outs, odds.Unseen = poker.Outs(h.Cards[s.Seat], h.Cards[1-s.Seat], s.Board)
+	first := spots[0]
+	odds.Effective = min(first.Stacks[0]+first.Bets[0], first.Stacks[1]+first.Bets[1])
+	shoved := first.Action == poker.Raise && first.Amount == odds.Effective
+	if k == 0 || k == 1 && shoved {
+		if chart, ok := poker.PushFoldOf(h.Cards[s.Seat], float64(odds.Effective)/float64(h.Big)); ok {
+			odds.Chart, odds.Facing = &chart, k == 1
+		}
+	}
 	return odds
 }
 
@@ -47,6 +62,40 @@ func pokerSignClass(v float64) string {
 		return "down"
 	}
 	return ""
+}
+
+// pokerPushFoldRow compares a short-stacked move before the flop with the heads-up push/fold Nash chart.
+func pokerPushFoldRow(odds pokerOdds) pokerMathRow {
+	c := odds.Chart
+	row := pokerMathRow{Name: "Push/fold", Tip: fmt.Sprintf("The heads-up push/fold Nash equilibrium at an effective stack of %.1f big blinds: the button only shoves or folds and the big blind only calls or folds, each with the hands that leave the other nothing better to do. Gains are in big blinds, against the hands the chart plays on the other side.", c.Stack)}
+	play, range_, gain, verb := "fold", c.ShoveRange, c.ShoveGain, "shoves"
+	made := odds.Action == poker.Fold || odds.Action == poker.Raise && odds.Amount == odds.Effective
+	matched := c.Shove == (odds.Action != poker.Fold)
+	if c.Shove {
+		play = "shove"
+	}
+	work := "shove − fold ="
+	if odds.Facing {
+		play, range_, gain, verb, work = "fold", c.CallRange, c.CallGain, "calls a shove with", "call − fold ="
+		made = odds.Action == poker.Fold || odds.Action == poker.Call
+		matched = c.Call == (odds.Action == poker.Call)
+		if c.Call {
+			play = "call"
+		}
+	}
+	row.Terms = []pokerMathTerm{
+		{Answer: play, Note: fmt.Sprintf("the chart %s the top %.0f%% at %.1f big blinds", verb, 100*range_, c.Stack)},
+		{Work: work, Answer: pokerSigned(gain, 2), Class: pokerSignClass(math.Round(100 * gain)), Note: "big blinds"},
+	}
+	switch {
+	case !made:
+		row.Terms = append(row.Terms, pokerMathTerm{Note: "the chart only covers shoving, calling and folding"})
+	case matched:
+		row.Terms = append(row.Terms, pokerMathTerm{Answer: "matches the chart", Class: "up"})
+	default:
+		row.Terms = append(row.Terms, pokerMathTerm{Answer: "differs from the chart", Class: "down"})
+	}
+	return row
 }
 
 // pokerThousands writes a count with commas between its thousands.
@@ -110,6 +159,9 @@ func pokerMathOf(odds pokerOdds, me, other string) []pokerMathRow {
 			{Answer: fmt.Sprint(odds.Outs), Note: fmt.Sprintf("of %d %s cards put %s ahead", odds.Unseen, next, me)},
 			{Work: fmt.Sprintf("%d ÷ %d =", odds.Outs, odds.Unseen), Answer: fmt.Sprintf("%.1f%%", 100*float64(odds.Outs)/float64(odds.Unseen))},
 		}})
+	}
+	if odds.Chart != nil {
+		rows = append(rows, pokerPushFoldRow(odds))
 	}
 	switch odds.Action {
 	case poker.Call, poker.Fold:

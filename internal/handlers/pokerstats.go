@@ -87,6 +87,21 @@ func pokerGroups(perHundred bool) []pokerGroup {
 			{"", "Non-showdown winnings",
 				"The part of the result from hands that ended with a fold.", false,
 				func(s *poker.Stats) pokerValue { return pokerPart(s.NoShowdownWon, s.Hands, perHundred) }},
+			{"BTN", "On the button",
+				"The result from hands on the button, which posts the small blind, acts first before the flop and " +
+					"last after it.", false,
+				func(s *poker.Stats) pokerValue {
+					return pokerResult(s.ButtonWon, s.ButtonSquares, s.ButtonHands, perHundred)
+				}},
+			{"BB", "In the big blind",
+				"The result from hands in the big blind, which acts last before the flop and first after it.", false,
+				func(s *poker.Stats) pokerValue {
+					return pokerResult(s.BlindWon, s.BlindSquares, s.BlindHands, perHundred)
+				}},
+			{"Std dev", "Standard deviation",
+				"How far a hand's result typically lands from the average, the usual measure of variance. Per 100 " +
+					"hands it's the standard deviation of one hand times √100.", false,
+				func(s *poker.Stats) pokerValue { return pokerDeviation(s, perHundred) }},
 		}},
 		{"Style", []pokerMetric{
 			{"VPIP", "Hands played",
@@ -110,6 +125,25 @@ func pokerGroups(perHundred bool) []pokerGroup {
 			{"AF", "Aggression factor",
 				"Bets and raises divided by calls, after the flop. A ratio rather than a share: 2.0 means two bets " +
 					"or raises for every call.", false, pokerAF},
+			{"Flop AFq", "Aggression on the flop",
+				"Aggression frequency on the flop alone: bets and raises among bets, raises, calls and folds.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FlopAggression })},
+			{"Turn AFq", "Aggression on the turn",
+				"Aggression frequency on the turn alone.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.TurnAggression })},
+			{"River AFq", "Aggression on the river",
+				"Aggression frequency on the river alone.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.RiverAggression })},
+		}},
+		{"Push/fold", []pokerMetric{
+			{"Nash shove", "Shoved or folded with the chart",
+				"With 20 big blinds or less, the share of times they shoved or folded first on the button the way the " +
+					"heads-up push/fold Nash equilibrium does with their hand.", true,
+				share(func(s *poker.Stats) poker.Ratio { return s.NashShove })},
+			{"Nash call", "Called or folded with the chart",
+				"With 20 big blinds or less, the share of times they called or folded against a shove in the big blind " +
+					"the way the heads-up push/fold Nash equilibrium does with their hand.", true,
+				share(func(s *poker.Stats) poker.Ratio { return s.NashCall })},
 		}},
 		{"Before the flop", []pokerMetric{
 			{"3-Bet", "Re-raised",
@@ -130,11 +164,26 @@ func pokerGroups(perHundred bool) []pokerGroup {
 			{"Fold to Steal", "Folded to an opening raise",
 				"In the big blind, the share of times they gave up when the button started with a raise.", false,
 				share(func(s *poker.Stats) poker.Ratio { return s.FoldToSteal })},
+			{"Call Steal", "Called an opening raise",
+				"In the big blind, the share of times they just called when the button started with a raise.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.CallSteal })},
 			{"Limp", "Just called to start",
 				"On the button, the share of hands they started by only matching the big blind, neither raising " +
 					"nor folding.", false, share(func(s *poker.Stats) poker.Ratio { return s.Limp })},
+			{"Raise Limp", "Raised a limp",
+				"In the big blind, the share of times they raised when the button only called to start.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.RaiseLimp })},
+			{"Limp-Fold", "Limped, then folded",
+				"On the button, when they only called to start and the big blind raised, the share of times they " +
+					"gave up.", false, share(func(s *poker.Stats) poker.Ratio { return s.LimpFold })},
+			{"Limp-Call", "Limped, then called",
+				"On the button, when they only called to start and the big blind raised, the share of times they " +
+					"called.", false, share(func(s *poker.Stats) poker.Ratio { return s.LimpCall })},
+			{"Limp-Raise", "Limped, then re-raised",
+				"On the button, when they only called to start and the big blind raised, the share of times they " +
+					"raised again.", false, share(func(s *poker.Stats) poker.Ratio { return s.LimpRaise })},
 		}},
-		{"After the flop", []pokerMetric{
+		{"Flop", []pokerMetric{
 			{"C-Bet", "Continuation bet",
 				"When they made the last raise before the flop and could bet first on it, the share of times they " +
 					"bet.", false, share(func(s *poker.Stats) poker.Ratio { return s.CBet })},
@@ -147,9 +196,22 @@ func pokerGroups(perHundred bool) []pokerGroup {
 			{"Donk Bet", "Bet first into the raiser",
 				"When they acted first on the flop against the player who made the last raise before it, the share " +
 					"of times they bet instead of checking.", false, share(func(s *poker.Stats) poker.Ratio { return s.DonkBet })},
+			{"Fold to Donk", "Folded to a donk bet",
+				"When they made the last raise before the flop and the other player bet into them first on it, the " +
+					"share of times they gave up.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FoldToDonk })},
+			{"Raise Donk", "Raised a donk bet",
+				"When the other player bet into them first on the flop after they raised before it, the share of " +
+					"times they raised.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.RaiseDonk })},
 			{"Check-Raise", "Checked, then raised",
 				"When they checked on the flop and the other player bet, the share of times they raised.", false,
 				share(func(s *poker.Stats) poker.Ratio { return s.CheckRaise })},
+			{"Fold to Check-Raise", "Folded to a check-raise",
+				"When they bet the flop and the other player, having checked, raised, the share of times they gave up.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FoldToCheckRaise })},
+		}},
+		{"Turn and river", []pokerMetric{
 			{"Turn C-Bet", "Turn continuation bet",
 				"When their continuation bet on the flop was called and they could bet first on the turn, the share " +
 					"of times they bet again. Also called a second barrel.", false,
@@ -166,6 +228,18 @@ func pokerGroups(perHundred bool) []pokerGroup {
 				"When the other player bet the river after their called continuation bet on the turn, the share of " +
 					"times they gave up.", false,
 				share(func(s *poker.Stats) poker.Ratio { return s.FoldToRiverCBet })},
+			{"Delayed C-Bet", "Delayed continuation bet",
+				"When they made the last raise before the flop, the flop was checked through and they could bet " +
+					"first on the turn, the share of times they bet.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.DelayedCBet })},
+			{"Probe", "Probe bet",
+				"When the other player made the last raise before the flop but checked the flop through, and they " +
+					"acted first on the turn, the share of times they bet.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.ProbeBet })},
+			{"Float", "Float",
+				"When they called a continuation bet on the flop and the other player checked the turn to them, the " +
+					"share of times they bet.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.Float })},
 		}},
 	}
 }
@@ -274,6 +348,26 @@ func pokerTotal(sum, squares float64, hands int) pokerValue {
 		v.Tip += fmt.Sprintf("\nA rerun of these %d hands would land between %s and %s about 95%% of the time", hands, pokerSigned(sum-half, 0), pokerSigned(sum+half, 0))
 	}
 	return v
+}
+
+// pokerResult is a part of the result with its own hands, as a win rate or a total.
+func pokerResult(sum, squares float64, hands int, perHundred bool) pokerValue {
+	if perHundred {
+		return pokerRate(sum, squares, hands)
+	}
+	return pokerTotal(sum, squares, hands)
+}
+
+// pokerDeviation is the standard deviation of a hand's result, per 100 hands or per hand.
+func pokerDeviation(s *poker.Stats, perHundred bool) pokerValue {
+	if s.Hands < 2 {
+		return pokerValue{Text: "–", Sample: "needs two hands", Tip: "A standard deviation needs at least two hands."}
+	}
+	sd := pokerSpread(s.Won, s.WonSquares, s.Hands)
+	if perHundred {
+		return pokerValue{Text: strconv.FormatFloat(10*sd, 'f', 1, 64), Sample: "bb/100", Tip: fmt.Sprintf("%.2f big blinds per hand × √100 = %.1f bb/100, over %d hands", sd, 10*sd, s.Hands)}
+	}
+	return pokerValue{Text: strconv.FormatFloat(sd, 'f', 1, 64), Sample: "big blinds per hand", Tip: fmt.Sprintf("√(Σ(result − mean)² ÷ (hands − 1)) = %.2f big blinds, over %d hands", sd, s.Hands)}
 }
 
 func pokerPart(sum float64, hands int, perHundred bool) pokerValue {
