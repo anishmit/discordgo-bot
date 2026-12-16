@@ -26,6 +26,9 @@ const (
 	pokerTokenLife = 14 * time.Minute
 	// pokerResultLife is how long a finished match waits for a player who missed the end to look at the result.
 	pokerResultLife = 24 * time.Hour
+	// pokerAskWait is how long a new match waits for the opponent's prompt to post before answering the starter,
+	// so the prompt lands above the starter's table without missing the 3 seconds Discord gives for an answer.
+	pokerAskWait = 1500 * time.Millisecond
 )
 
 var (
@@ -63,10 +66,9 @@ type pokerTable struct {
 	dirty   [2]bool
 	moved   bool
 	// prompts are the public messages asking each player to open their table.
-	prompts   [2]string
-	announced bool
-	final     *pokerFinal
-	unseen    [2]bool
+	prompts [2]string
+	final   *pokerFinal
+	unseen  [2]bool
 
 	started  time.Time
 	conceded bool
@@ -222,9 +224,18 @@ func pokerSit(t *pokerTable) (busy string) {
 	return ""
 }
 
-// deal starts the match. The starter's table is the answer to their command, and the opponent opens theirs from
-// the prompt the first post sends.
+// deal starts the match. The opponent is asked to open their table, and then the starter's table is the answer to
+// their command, so it comes after the prompt in the channel.
 func (t *pokerTable) deal(i *discordgo.InteractionCreate) {
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		t.ask(pokerPrompt{1, fmt.Sprintf("<@%s>, <@%s> started a poker match against you.\n%s", t.players[1], t.players[0], pokerRules()), "Open table"})
+	}()
+	select {
+	case <-asked:
+	case <-time.After(pokerAskWait):
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.think(i) {
@@ -454,8 +465,9 @@ func (t *pokerTable) signal() {
 	}
 }
 
-// post keeps both players' tables up to date, and asks a player to open theirs when the bot can't reach them.
-// Changes that come in while it's busy are shown together, and a table that can't be drawn is shown as text.
+// post keeps both players' tables up to date, and asks a player to open theirs when the bot can't reach them. A
+// prompt goes out before the tables, so a player's newest table is always the last thing they see. Changes that
+// come in while it's busy are shown together, and a table that can't be drawn is shown as text.
 func (t *pokerTable) post() {
 	for range t.posts {
 		t.mu.Lock()
@@ -473,11 +485,7 @@ func (t *pokerTable) post() {
 			t.dirty[seat], t.notices[seat] = false, ""
 		}
 		var prompt *pokerPrompt
-		switch {
-		case !t.announced:
-			t.announced = true
-			prompt = &pokerPrompt{1, fmt.Sprintf("<@%s>, <@%s> started a poker match against you.\n%s", t.players[1], t.players[0], pokerRules()), "Open table"}
-		case t.moved && !t.reachable(actor) && t.prompts[actor] == "":
+		if t.moved && !t.reachable(actor) && t.prompts[actor] == "" {
 			prompt = &pokerPrompt{actor, fmt.Sprintf("<@%s>, it's your turn in your poker match against <@%s>.", t.players[actor], t.players[1-actor]), "Open table"}
 		}
 		t.moved = false
@@ -536,14 +544,15 @@ func (t *pokerTable) finish() {
 			t.deleteMessage(prompt)
 		}
 	}
+	for _, seat := range missed {
+		t.ask(pokerPrompt{seat, fmt.Sprintf("<@%s>, your poker match against <@%s> is over.", t.players[seat], t.players[1-seat]), "See result"})
+	}
 	var wg sync.WaitGroup
 	for seat := range t.players {
-		if slices.Contains(missed, seat) {
-			t.ask(pokerPrompt{seat, fmt.Sprintf("<@%s>, your poker match against <@%s> is over.", t.players[seat], t.players[1-seat]), "See result"})
-			continue
+		if !slices.Contains(missed, seat) {
+			components, files := final.message(seat)
+			wg.Go(func() { t.show(seat, views[seat], latest[seat], components, files) })
 		}
-		components, files := final.message(seat)
-		wg.Go(func() { t.show(seat, views[seat], latest[seat], components, files) })
 	}
 	wg.Wait()
 	if len(missed) == 0 {
