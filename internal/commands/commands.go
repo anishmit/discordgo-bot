@@ -136,6 +136,31 @@ var globalCommands = []*discordgo.ApplicationCommand{
 			},
 		},
 	},
+	{
+		Name:        "poker",
+		Description: "Heads-up Texas hold'em",
+		Contexts:    &[]discordgo.InteractionContextType{discordgo.InteractionContextGuild},
+		Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "challenge",
+				Description: "Challenge someone to a heads-up match",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:        discordgo.ApplicationCommandOptionUser,
+						Name:        "opponent",
+						Description: "Who to play against",
+						Required:    true,
+					},
+				},
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "leaderboard",
+				Description: "Most heads-up matches won",
+			},
+		},
+	},
 }
 
 func UpdateApplicationCommands(s *discordgo.Session) error {

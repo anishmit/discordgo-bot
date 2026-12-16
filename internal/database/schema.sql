@@ -172,6 +172,33 @@ CREATE TABLE public.messages (
 
 
 --
+-- Name: poker_matches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.poker_matches (
+    id bigint NOT NULL,
+    winner_id bigint NOT NULL,
+    loser_id bigint NOT NULL,
+    hands integer NOT NULL,
+    timestamp_ms bigint NOT NULL
+);
+
+
+--
+-- Name: poker_matches_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.poker_matches ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.poker_matches_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: sun_location; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -251,6 +278,14 @@ ALTER TABLE ONLY public.message_logs
 
 ALTER TABLE ONLY public.messages
     ADD CONSTRAINT messages_pkey PRIMARY KEY (message_id);
+
+
+--
+-- Name: poker_matches poker_matches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.poker_matches
+    ADD CONSTRAINT poker_matches_pkey PRIMARY KEY (id);
 
 
 --

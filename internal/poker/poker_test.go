@@ -1,0 +1,283 @@
+package poker
+
+import (
+	"math/rand/v2"
+	"strings"
+	"testing"
+)
+
+func parseCards(t *testing.T, text string) []Card {
+	t.Helper()
+	var cards []Card
+	for _, field := range strings.Fields(text) {
+		rank := strings.Index("23456789TJQKA", field[:1])
+		suit := strings.Index("shdc", field[1:])
+		if len(field) != 2 || rank < 0 || suit < 0 {
+			t.Fatalf("bad card %q", field)
+		}
+		cards = append(cards, newCard(rank, suit))
+	}
+	return cards
+}
+
+// Each hand is dealt from the next deck: the first seat's two cards, the second seat's two, then the board.
+func stackedGame(t *testing.T, button int, stacks [2]int, decks ...string) *Game {
+	t.Helper()
+	dealt := 0
+	return newGame(button, stacks, func() []Card {
+		if dealt == len(decks) {
+			return shuffledDeck()
+		}
+		dealt++
+		return parseCards(t, decks[dealt-1])
+	})
+}
+
+func chips(g *Game, seat int) int {
+	return g.Seats[seat].Stack + g.Seats[seat].Bet
+}
+
+func mustAct(t *testing.T, g *Game, seat int, action Action, to int) {
+	t.Helper()
+	if err := g.Act(seat, action, to); err != nil {
+		t.Fatalf("seat %d action %d to %d: %v", seat, action, to, err)
+	}
+}
+
+func TestBest(t *testing.T) {
+	tests := []struct {
+		cards, want, best string
+	}{
+		{"As Ks Qs Js Ts 2d 3c", "a royal flush", "As Ks Qs Js Ts"},
+		{"5h 4h 3h 2h Ah Kd Kc", "a straight flush, five high", "5h 4h 3h 2h Ah"},
+		{"9c 9d 9h 9s 2c 2d Ac", "four of a kind, nines", "9c 9d 9h 9s Ac"},
+		{"Kc Kd Kh 7s 7c 7d 2c", "a full house, kings full of sevens", "Kc Kd Kh 7s 7c"},
+		{"Ah 9h 7h 4h 2h Kh 3c", "a flush, ace high", "Ah Kh 9h 7h 4h"},
+		{"Ts 9d 8c 7h 6s 5d 2c", "a straight, ten high", "Ts 9d 8c 7h 6s"},
+		{"Ad 2c 3h 4s 5d Kc Kd", "a straight, five high", "5d 4s 3h 2c Ad"},
+		{"5c 5d 5h Ac Kd 9s 2c", "three of a kind, fives", "5c 5d 5h Ac Kd"},
+		{"Kc Kd 7s 7c 3d 3h Ah", "two pair, kings and sevens", "Kc Kd 7s 7c Ah"},
+		{"Jc Jd 9s 7c 4d 3h 2h", "a pair of jacks", "Jc Jd 9s 7c 4d"},
+		{"Ac Qd 9s 7c 4d 3h 2h", "ace high", "Ac Qd 9s 7c 4d"},
+		{"6c 6d 6h Ks Kd", "a full house, sixes full of kings", "6c 6d 6h Ks Kd"},
+	}
+	for _, test := range tests {
+		h := Best(parseCards(t, test.cards))
+		if got := h.String(); got != test.want {
+			t.Errorf("Best(%s) = %q, want %q", test.cards, got, test.want)
+		}
+		for i, c := range parseCards(t, test.best) {
+			if h.cards[i].rank() != c.rank() {
+				t.Errorf("Best(%s) chose %v, want %s", test.cards, h.cards, test.best)
+				break
+			}
+		}
+	}
+}
+
+func TestCompare(t *testing.T) {
+	tests := []struct {
+		a, b   string
+		want   int
+		kicker string
+	}{
+		{"Kc Kd Ah 9s 7c 4d 2h", "Ks Kh Qh 9d 7s 4c 2s", 1, "ace kicker"},
+		{"Ad 2c 3h 4s 5d Kc Qd", "6d 2s 3d 4c 5h Kh Qc", -1, ""},
+		{"Ah 9h 7h 4h 2h Kd Qc", "Ts 9d 8c 7c 6s 5d 2c", 1, ""},
+		{"As Ks Qs Js Ts 2d 3c", "As Ks Qs Js Ts 4d 5c", 0, ""},
+		{"Kc Kd 7s 7c 3d 3h Ah", "Kh Ks 7d 7h 3c 3s Qh", 1, "ace kicker"},
+		{"Ah Kh 9h 7h 4h 2c 3c", "Ah Qh 9h 7h 4h 2c 3c", 1, "king kicker"},
+	}
+	for _, test := range tests {
+		a, b := Best(parseCards(t, test.a)), Best(parseCards(t, test.b))
+		if got := a.Compare(b); got != test.want {
+			t.Errorf("%s vs %s = %d, want %d", test.a, test.b, got, test.want)
+		}
+		if got := a.Kicker(b); got != test.kicker {
+			t.Errorf("%s kicker over %s = %q, want %q", test.a, test.b, got, test.kicker)
+		}
+	}
+}
+
+func TestBettingOrder(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	if g.Seats[0].Bet != 10 || g.Seats[1].Bet != 20 || g.ToAct != 0 {
+		t.Fatalf("the button should post 10 and act first, the big blind post 20: %+v, to act %d", g.Seats, g.ToAct)
+	}
+	if o := g.Options(); o.Call != 10 || o.MinRaise != 40 || o.MaxRaise != 1000 {
+		t.Fatalf("button options %+v", o)
+	}
+	mustAct(t, g, 0, Call, 0)
+	if g.ToAct != 1 || g.Street != Preflop {
+		t.Fatalf("the big blind should get the option after a limp")
+	}
+	if o := g.Options(); o.Call != 0 || o.MinRaise != 40 {
+		t.Fatalf("big blind options %+v", o)
+	}
+	mustAct(t, g, 1, Check, 0)
+	for _, street := range []Street{Flop, Turn, River} {
+		if g.Street != street || g.ToAct != 1 {
+			t.Fatalf("street %d should start with the big blind, got street %d seat %d", street, g.Street, g.ToAct)
+		}
+		mustAct(t, g, 1, Check, 0)
+		mustAct(t, g, 0, Check, 0)
+	}
+	if g.Last == nil || !g.Last.Showdown || g.Last.Won[0] != 40 {
+		t.Fatalf("aces should win the 40 chip pot at showdown: %+v", g.Last)
+	}
+	if g.Hands != 2 || g.Button != 1 || g.ToAct != 1 || chips(g, 0) != 1020 || chips(g, 1) != 980 {
+		t.Fatalf("the next hand should move the button: %+v", g)
+	}
+}
+
+func TestRaiseSizes(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	mustAct(t, g, 0, Call, 0)
+	mustAct(t, g, 1, Check, 0)
+	if o := g.Options(); o.MinRaise != 20 {
+		t.Fatalf("the smallest flop bet should be the big blind, got %d", o.MinRaise)
+	}
+	mustAct(t, g, 1, Bet, 60)
+	if o := g.Options(); o.Call != 60 || o.MinRaise != 120 {
+		t.Fatalf("facing a 60 bet: %+v", o)
+	}
+	if err := g.Act(0, Raise, 119); err != ErrIllegal {
+		t.Fatalf("a raise to 119 should be too small, got %v", err)
+	}
+	mustAct(t, g, 0, Raise, 200)
+	if o := g.Options(); o.Call != 140 || o.MinRaise != 340 {
+		t.Fatalf("facing a raise to 200: %+v", o)
+	}
+	if m := g.Moves[len(g.Moves)-1]; m.Action != Raise || m.Amount != 200 {
+		t.Fatalf("last move %+v", m)
+	}
+	if err := g.Act(0, Check, 0); err != ErrNotYourTurn {
+		t.Fatalf("acting out of turn should fail, got %v", err)
+	}
+}
+
+func TestRaisesStopAtWhatTheOpponentCanCall(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1500, 500}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	if o := g.Options(); o.MaxRaise != 500 {
+		t.Fatalf("the most the button can raise to is 500, got %d", o.MaxRaise)
+	}
+	mustAct(t, g, 0, Raise, 500)
+	if o := g.Options(); o.Call != 480 || o.CanRaise {
+		t.Fatalf("the big blind can only call or fold: %+v", o)
+	}
+	mustAct(t, g, 1, Call, 0)
+	if !g.Over() || g.Winner != 0 || g.Seats[0].Stack != 2000 || len(g.Last.Board) != 5 {
+		t.Fatalf("aces should win the match after the board runs out: %+v", g)
+	}
+}
+
+func TestFoldReturnsTheUncalledBet(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	mustAct(t, g, 0, Raise, 60)
+	mustAct(t, g, 1, Fold, 0)
+	if g.Last.Showdown || g.Last.Won[0] != 40 || chips(g, 0) != 1020 || chips(g, 1) != 980 {
+		t.Fatalf("the raiser should win the 40 chips in the middle: %+v %+v", g.Last, g.Seats)
+	}
+}
+
+func TestShortStackedBlinds(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{5, 1995}, "Kc Kd As Ad 2h 7c 9s 3d 4h")
+	if !g.Over() || g.Winner != 1 || g.Last.Won[1] != 10 || g.Seats[1].Stack != 2000 {
+		t.Fatalf("a small blind all in for 5 should play for a 10 chip pot without anyone acting: %+v %+v", g.Last, g.Seats)
+	}
+
+	g = stackedGame(t, 0, [2]int{1000, 15}, "Kc Kd As Ad 2h 7c 9s 3d 4h")
+	if o := g.Options(); g.ToAct != 0 || o.Call != 5 || o.CanRaise {
+		t.Fatalf("the button can only call the short big blind or fold: %+v", o)
+	}
+	mustAct(t, g, 0, Call, 0)
+	if g.Over() || g.Hands != 2 || g.Last.Won[1] != 30 || chips(g, 1) != 30 || chips(g, 0) != 985 {
+		t.Fatalf("the short stack's aces should double up: %+v %+v", g.Last, g.Seats)
+	}
+}
+
+func TestSplitPot(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "2c 3d 2d 3c As Ks Qs Js Ts")
+	mustAct(t, g, 0, Raise, 1000)
+	mustAct(t, g, 1, Call, 0)
+	if g.Over() || g.Last.Won != [2]int{1000, 1000} || chips(g, 0) != 1000 || chips(g, 1) != 1000 {
+		t.Fatalf("the board's royal flush should split the pot: %+v %+v", g.Last, g.Seats)
+	}
+}
+
+func TestTimeout(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	mustAct(t, g, 0, Call, 0)
+	g.Timeout()
+	if m := g.Last; m != nil || g.Street != Flop || !g.Moves[1].TimedOut || g.Moves[1].Action != Check {
+		t.Fatalf("a timeout with nothing to call should check: %+v", g.Moves)
+	}
+	mustAct(t, g, 1, Bet, 20)
+	g.Timeout()
+	if g.Last == nil || g.Last.Won[1] != 40 || g.Last.Moves[len(g.Last.Moves)-1].Action != Fold {
+		t.Fatalf("a timeout facing a bet should fold: %+v", g.Last)
+	}
+}
+
+func TestBlindLevels(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000})
+	for hand := 1; hand <= HandsPerLevel+1; hand++ {
+		small, big := g.Blinds()
+		left, _ := g.HandsLeftInLevel()
+		wantSmall, wantLeft := 10, HandsPerLevel-hand+1
+		if hand > HandsPerLevel {
+			wantSmall, wantLeft = 15, HandsPerLevel
+		}
+		if g.Hands != hand || small != wantSmall || big != 2*wantSmall || left != wantLeft {
+			t.Fatalf("hand %d: blinds %d/%d with %d left", g.Hands, small, big, left)
+		}
+		mustAct(t, g, g.ToAct, Fold, 0)
+	}
+	g.Hands = 1000
+	if small, big := g.Blinds(); small != 500 || big != 1000 {
+		t.Fatalf("blinds should stop rising at 500/1000, got %d/%d", small, big)
+	}
+	if _, ok := g.HandsLeftInLevel(); ok {
+		t.Fatal("the last level shouldn't count down")
+	}
+}
+
+func TestRandomMatches(t *testing.T) {
+	for range 3000 {
+		g := NewGame(rand.IntN(2))
+		for moves := 0; !g.Over(); moves++ {
+			if moves > 10000 {
+				t.Fatal("the match never ended")
+			}
+			chips := g.Seats[0].Stack + g.Seats[1].Stack + g.Pot()
+			if chips != 2*StartingStack {
+				t.Fatalf("there are %d chips on the table", chips)
+			}
+			if !g.needsAction(g.ToAct) {
+				t.Fatalf("seat %d is to act with nothing to do: %+v", g.ToAct, g)
+			}
+			o := g.Options()
+			var err error
+			switch roll := rand.IntN(10); {
+			case roll == 0:
+				g.Timeout()
+			case roll < 3 && o.CanRaise:
+				err = g.Act(g.ToAct, Raise, o.MinRaise+rand.IntN(o.MaxRaise-o.MinRaise+1))
+			case roll < 4 && o.CanRaise:
+				err = g.Act(g.ToAct, Raise, o.MaxRaise)
+			case roll < 5 && o.Call > 0:
+				err = g.Act(g.ToAct, Fold, 0)
+			case o.Call > 0:
+				err = g.Act(g.ToAct, Call, 0)
+			default:
+				err = g.Act(g.ToAct, Check, 0)
+			}
+			if err != nil {
+				t.Fatalf("a legal move failed: %v", err)
+			}
+		}
+		if g.Seats[g.Winner].Stack != 2*StartingStack || g.Seats[1-g.Winner].Stack != 0 {
+			t.Fatalf("the winner should have every chip: %+v", g.Seats)
+		}
+	}
+}

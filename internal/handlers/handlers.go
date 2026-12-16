@@ -10,6 +10,7 @@ var (
 	commandHandlers           = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
 	componentHandlers         = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
 	autocompleteHandlers      = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
+	modalHandlers             = map[string]func(s *discordgo.Session, i *discordgo.InteractionCreate){}
 	messageCreateHandlers     []func(s *discordgo.Session, m *discordgo.MessageCreate)
 	messageUpdateHandlers     []func(s *discordgo.Session, m *discordgo.MessageUpdate)
 	messageDeleteHandlers     []func(s *discordgo.Session, m *discordgo.MessageDelete)
@@ -27,6 +28,10 @@ func registerComponentHandler(name string, handler func(s *discordgo.Session, i 
 
 func registerAutocompleteHandler(name string, handler func(s *discordgo.Session, i *discordgo.InteractionCreate)) {
 	autocompleteHandlers[name] = handler
+}
+
+func registerModalHandler(name string, handler func(s *discordgo.Session, i *discordgo.InteractionCreate)) {
+	modalHandlers[name] = handler
 }
 
 func registerMessageCreateHandler(handler func(s *discordgo.Session, m *discordgo.MessageCreate)) {
@@ -61,6 +66,11 @@ func OnInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		}
 	} else if i.Type == discordgo.InteractionApplicationCommandAutocomplete {
 		if h, ok := autocompleteHandlers[i.ApplicationCommandData().Name]; ok {
+			h(s, i)
+		}
+	} else if i.Type == discordgo.InteractionModalSubmit {
+		name, _, _ := strings.Cut(i.ModalSubmitData().CustomID, ":")
+		if h, ok := modalHandlers[name]; ok {
 			h(s, i)
 		}
 	}
