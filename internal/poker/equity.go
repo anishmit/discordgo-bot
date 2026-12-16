@@ -24,13 +24,26 @@ func AllInOf(r *Result) (AllIn, bool) {
 	if !r.Showdown || street == River {
 		return AllIn{}, false
 	}
-	chance := Equity(r.Cards[0], r.Cards[1], r.Board[:[...]int{0, 3, 4}[street]])
+	chance := Versus(r.Cards[0], r.Cards[1], r.Board[:[...]int{0, 3, 4}[street]]).Share()
 	return AllIn{street, [2]float64{chance, 1 - chance}}, true
 }
 
-// Equity is how often hole beats other once the board is dealt out, counting a split as half. From the flop on
-// it deals every way the board can finish, and before the flop it samples boards.
-func Equity(hole, other [2]Card, board []Card) float64 {
+// A Tally counts how a hand did over the deals counted: every way the cards still to come can fall, or a sample
+// of them.
+type Tally struct {
+	Wins, Splits, Deals int
+	Sampled             bool
+}
+
+// Share is the part of the pot the hand wins on average, counting a split as half.
+func (t Tally) Share() float64 {
+	return (float64(t.Wins) + float64(t.Splits)/2) / float64(t.Deals)
+}
+
+// Versus counts how often hole beats other once the board is dealt out. From the flop on it deals every way the
+// board can finish, and before the flop it samples boards, seeded by the cards so a hand always gets the same
+// count.
+func Versus(hole, other [2]Card, board []Card) Tally {
 	var used [52]bool
 	for _, c := range slices.Concat(hole[:], other[:], board) {
 		used[c] = true
@@ -47,22 +60,15 @@ func Equity(hole, other [2]Card, board []Card) float64 {
 	copy(theirs, other[:])
 	copy(theirs[2:], board)
 	rest := len(board)
-	// Sampling is seeded by the cards, so a hand always gets the same chances.
 	var seed uint64
 	for _, c := range slices.Concat(hole[:], other[:], board) {
 		seed = seed*53 + uint64(c) + 1
 	}
 	rng := rand.New(rand.NewPCG(seed, seed))
-	won, deals := 0.0, 0
+	var tally Tally
 	compare := func() {
 		copy(theirs[2+rest:], mine[2+rest:])
-		switch a, b := strength(mine), strength(theirs); {
-		case a > b:
-			won++
-		case a == b:
-			won += 0.5
-		}
-		deals++
+		tally.add(strength(mine), strength(theirs))
 	}
 	switch 5 - rest {
 	case 0:
@@ -80,6 +86,7 @@ func Equity(hole, other [2]Card, board []Card) float64 {
 			}
 		}
 	default:
+		tally.Sampled = true
 		for range equitySamples {
 			for k := range 5 - rest {
 				j := k + rng.IntN(len(deck)-k)
@@ -89,12 +96,12 @@ func Equity(hole, other [2]Card, board []Card) float64 {
 			compare()
 		}
 	}
-	return won / float64(deals)
+	return tally
 }
 
-// Chance is how often hole wins against two random cards once the board is dealt out, counting a split as half.
-// It samples the other cards, seeded by the known ones so the same spot always gets the same answer.
-func Chance(hole [2]Card, board []Card) float64 {
+// VersusRandom counts how often hole beats two random cards once the board is dealt out, over sampled deals
+// seeded by the known cards so the same spot always gets the same count.
+func VersusRandom(hole [2]Card, board []Card) Tally {
 	var used [52]bool
 	var seed uint64
 	for _, c := range slices.Concat(hole[:], board) {
@@ -113,7 +120,7 @@ func Chance(hole [2]Card, board []Card) float64 {
 	copy(mine[2:], board)
 	copy(theirs[2:], board)
 	missing := 5 - len(board)
-	won := 0.0
+	tally := Tally{Sampled: true}
 	for range equitySamples {
 		for k := range 2 + missing {
 			j := k + rng.IntN(len(deck)-k)
@@ -122,14 +129,19 @@ func Chance(hole [2]Card, board []Card) float64 {
 		copy(theirs, deck[:2])
 		copy(mine[2+len(board):], deck[2:2+missing])
 		copy(theirs[2+len(board):], deck[2:2+missing])
-		switch a, b := strength(mine), strength(theirs); {
-		case a > b:
-			won++
-		case a == b:
-			won += 0.5
-		}
+		tally.add(strength(mine), strength(theirs))
 	}
-	return won / equitySamples
+	return tally
+}
+
+func (t *Tally) add(mine, theirs uint32) {
+	t.Deals++
+	switch {
+	case mine > theirs:
+		t.Wins++
+	case mine == theirs:
+		t.Splits++
+	}
 }
 
 // strength scores the best five of five to seven cards so a better hand always scores higher, agreeing with

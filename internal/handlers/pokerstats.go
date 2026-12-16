@@ -47,8 +47,11 @@ type pokerGroup struct {
 	Metrics []pokerMetric
 }
 
-// pokerColumns are the stats the leaderboard shows.
-var pokerColumns = []string{"bb/100", "EV bb/100", "Luck", "VPIP", "PFR", "AFq", "WTSD", "W$SD"}
+// pokerColumns are the stats the leaderboard shows, with the share of good decisions after the first
+// pokerAccuracyColumn of them.
+var pokerColumns = []string{"bb/100", "EV bb/100", "VPIP", "PFR", "AFq", "WTSD", "W$SD"}
+
+const pokerAccuracyColumn = 2
 
 // pokerGroups are every stat the site shows, grouped the way trackers group them. Winnings are per 100 hands
 // across many hands, and plain big blinds within one match.
@@ -58,7 +61,8 @@ func pokerGroups(perHundred bool) []pokerGroup {
 	}
 	won := pokerMetric{"Won", "Big blinds won",
 		"Chips won over the match, with each hand measured in its big blind, the larger of the two forced bets, " +
-			"since the blinds grow as a match goes on.", true,
+			"since the blinds grow as a match goes on. So the winner of a match can show less than zero, when their " +
+			"big wins came at higher blinds than their losses.", true,
 		func(s *poker.Stats) pokerValue { return pokerTotal(s.Won, s.WonSquares, s.Hands) }}
 	ev := pokerMetric{"All-in EV", "Luck-adjusted result",
 		"Big blinds won, with every all-in counted at its expected value instead of how the cards fell. Once " +

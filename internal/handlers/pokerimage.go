@@ -89,8 +89,24 @@ type pokerResultView struct {
 	Last           *pokerLastView
 }
 
-// pokerResultStats are the stats the end of a match compares.
-var pokerResultStats = []string{"Won", "All-in EV", "VPIP", "PFR", "3-Bet", "C-Bet", "AF", "WTSD", "W$SD"}
+// pokerResultStats are the stats the end of a match compares, after the results and before the style.
+var pokerResultStats = [2][]string{{"Won", "All-in EV"}, {"VPIP", "PFR", "AFq", "WTSD", "W$SD"}}
+
+// pokerResultRows compares the players at the end of a match: their results, how their decisions went, and how
+// they played.
+func pokerResultRows(game *pokerGame) []pokerCompareRow {
+	stats := pokerStatsOf(game)
+	var rows []pokerCompareRow
+	for n, names := range pokerResultStats {
+		for _, m := range pokerPick(pokerGroups(false), names...) {
+			rows = append(rows, pokerCompareRow{m, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
+		}
+		if n == 0 {
+			rows = append(rows, pokerDecisionGroup(pokerDecisionsCached(game)).Rows[:2]...)
+		}
+	}
+	return rows
+}
 
 func pokerRender(name string, data any) ([]byte, error) {
 	var page bytes.Buffer
@@ -237,10 +253,7 @@ func (t *pokerTable) lastView(r *poker.Result) *pokerLastView {
 
 func (t *pokerTable) resultView(game *pokerGame) pokerResultView {
 	view := pokerResultView{Winner: t.names[game.Winner], Reason: pokerEnding(game), Names: t.names}
-	stats := pokerStatsOf(game)
-	for _, m := range pokerPick(pokerGroups(false), pokerResultStats...) {
-		view.Rows = append(view.Rows, pokerCompareRow{m, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
-	}
+	view.Rows = pokerResultRows(game)
 	if n := len(game.Hands); n > 0 && !game.Conceded {
 		view.Last = t.lastView(game.Hands[n-1])
 	}

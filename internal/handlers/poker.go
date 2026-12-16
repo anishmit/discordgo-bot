@@ -522,11 +522,8 @@ func (t *pokerTable) finish() {
 			final.lines[seat] = "**You won the match!**"
 		}
 		if id > 0 && pokerSiteURL() != "" {
-			final.lines[seat] += "\n-# The math behind every move is on the match stats page now, and a coach's review of each move joins it in a few minutes."
+			final.lines[seat] += "\n-# Match stats grades every move and shows the math behind it."
 		}
-	}
-	if id > 0 {
-		go pokerReviewMatch(id, game)
 	}
 
 	t.mu.Lock()
@@ -928,10 +925,9 @@ func (t *pokerTable) details(seat int) string {
 
 // statsText compares the players' stats for the end of a match that couldn't be drawn.
 func (t *pokerTable) statsText(game *pokerGame) string {
-	stats := pokerStatsOf(game)
 	var lines []string
-	for _, m := range pokerPick(pokerGroups(false), pokerResultStats...) {
-		lines = append(lines, fmt.Sprintf("%s: <@%s> **%s** · <@%s> **%s**", m.Name, t.players[0], m.value(&stats[0]).Text, t.players[1], m.value(&stats[1]).Text))
+	for _, row := range pokerResultRows(game) {
+		lines = append(lines, fmt.Sprintf("%s: <@%s> **%s** · <@%s> **%s**", row.Title, t.players[0], row.Values[0].Text, t.players[1], row.Values[1].Text))
 	}
 	return strings.Join(lines, "\n")
 }

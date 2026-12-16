@@ -176,6 +176,17 @@ type Spot struct {
 	Bets        [2]int
 }
 
+// Prize is the pot a call plays for: the pot and the call, without the part of the bet the caller can't match,
+// which goes back.
+func (s Spot) Prize() int {
+	return s.Pot + s.ToCall - max(s.Bets[1-s.Seat]-s.Bets[s.Seat]-s.ToCall, 0)
+}
+
+// Extra is how much more a bet or raise puts in than checking or calling would.
+func (s Spot) Extra() int {
+	return s.Amount - s.Bets[1-s.Seat]
+}
+
 // Spots replays a hand's moves, given the stacks the seats started it with.
 func Spots(r *Result, start [2]int) []Spot {
 	var spots []Spot
