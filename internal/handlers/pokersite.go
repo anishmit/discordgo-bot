@@ -320,6 +320,16 @@ func pokerChance(p float64) string {
 	return pokerPercent(int(p*1000+0.5), 1000)
 }
 
+// pokerOdds shows a chance next to the price it had to beat, with decimals when whole percents would hide which
+// was bigger.
+func pokerOdds(chance, price float64) (string, string) {
+	c, p := pokerChance(chance), pokerChance(price)
+	for digits := 1; c == p && chance != price && digits <= 2; digits++ {
+		c, p = strconv.FormatFloat(100*chance, 'f', digits, 64)+"%", strconv.FormatFloat(100*price, 'f', digits, 64)+"%"
+	}
+	return c, p
+}
+
 func (s *pokerStats) Losses() int       { return s.Games - s.Wins }
 func (s *pokerStats) VPIP() string      { return pokerPercent(s.voluntary, s.Hands) }
 func (s *pokerStats) PFR() string       { return pokerPercent(s.raised, s.Hands) }
@@ -493,7 +503,7 @@ func pokerGameView(game *pokerGame) pokerGameData {
 			Good:   j.Good,
 		}
 		if j.Action == poker.Call || j.Action == poker.Fold {
-			row.Price = pokerChance(j.Price)
+			row.Chance, row.Price = pokerOdds(j.Chance, j.Price)
 		}
 		view.Decisions = append(view.Decisions, row)
 	}
@@ -639,10 +649,10 @@ func pokerHighlights(game *pokerGame) []pokerHighlight {
 		})
 	}
 	if call != nil {
+		chance, price := pokerOdds(call.Chance, call.Price)
 		highlights = append(highlights, pokerHighlight{
 			Title: "Worst call",
-			Text: fmt.Sprintf("%s called %d with a %s chance on hand %d, when it needed %s",
-				name(call.Seat), call.Amount, pokerChance(call.Chance), call.Hand, pokerChance(call.Price)),
+			Text:  fmt.Sprintf("%s called %d with a %s chance on hand %d, when it needed %s", name(call.Seat), call.Amount, chance, call.Hand, price),
 		})
 	}
 	return highlights
