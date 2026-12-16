@@ -8,111 +8,24 @@ import (
 
 const equitySamples = 2000
 
-type Score struct {
-	Good, Total int
+// AllIn is a hand whose chips all went in before the river, and each seat's chance of winning at that moment.
+type AllIn struct {
+	Street  Street
+	Chances [2]float64
 }
 
-// Judgment is one call, fold, bet or raise, held up against the other player's real cards. Chance is the
-// seat's chance of winning from there, and Price is the share of the pot a call costs.
-type Judgment struct {
-	Hand   int
-	Seat   int
-	Street Street
-	Action Action
-	Amount int
-	Chance float64
-	Price  float64
-	Folded bool
-	Good   bool
-}
-
-type decision struct {
-	hand        int
-	seat        int
-	street      Street
-	action      Action
-	amount      int
-	hole, other [2]Card
-	board       []Card
-	call, pot   int
-	folded      bool
-}
-
-func (g *Game) record(seat int, action Action, to int) {
-	s, o := g.Seats[seat], g.Seats[1-seat]
-	if n := len(g.decisions); action == Fold && n > 0 {
-		last := &g.decisions[n-1]
-		if last.hand == g.Hands && last.seat != seat && (last.action == Bet || last.action == Raise) {
-			last.folded = true
-		}
+// AllInOf finds when a hand that went to showdown had all its chips in before the board was out. Trackers take
+// the luck out of winnings with these: a seat should win its chance's share of the pot.
+func AllInOf(r *Result) (AllIn, bool) {
+	street := Preflop
+	if n := len(r.Moves); n > 0 {
+		street = r.Moves[n-1].Street
 	}
-	call := max(min(o.Bet-s.Bet, s.Stack), 0)
-	if action == Check || action == Fold && call == 0 {
-		return
+	if !r.Showdown || street == River {
+		return AllIn{}, false
 	}
-	amount := call
-	switch action {
-	case Fold:
-		amount = 0
-	case Bet, Raise:
-		amount = to
-		action = Raise
-		if o.Bet == 0 {
-			action = Bet
-		}
-	}
-	g.decisions = append(g.decisions, decision{
-		hand:   g.Hands,
-		seat:   seat,
-		street: g.Street,
-		action: action,
-		amount: amount,
-		hole:   s.Cards,
-		other:  o.Cards,
-		board:  slices.Clone(g.Board),
-		call:   call,
-		pot:    g.Pot() - (o.Bet - s.Bet - call),
-	})
-}
-
-// Review judges every call, fold, bet and raise against the cards the other player really held. A call is
-// good when the chance of winning was worth the price of calling and a fold when it wasn't, and a bet or raise
-// is good when it was ahead or the other player folded to it.
-func (g *Game) Review() []Judgment {
-	judgments := make([]Judgment, len(g.decisions))
-	for n, d := range g.decisions {
-		j := Judgment{
-			Hand:   d.hand,
-			Seat:   d.seat,
-			Street: d.street,
-			Action: d.action,
-			Amount: d.amount,
-			Chance: equity(d.hole, d.other, d.board),
-			Price:  float64(d.call) / float64(d.pot+d.call),
-			Folded: d.folded,
-		}
-		switch d.action {
-		case Fold:
-			j.Good = j.Chance < j.Price
-		case Call:
-			j.Good = j.Chance >= j.Price
-		default:
-			j.Good = j.Chance >= 0.5 || d.folded
-		}
-		judgments[n] = j
-	}
-	return judgments
-}
-
-func Tally(judgments []Judgment) [2]Score {
-	var scores [2]Score
-	for _, j := range judgments {
-		scores[j.Seat].Total++
-		if j.Good {
-			scores[j.Seat].Good++
-		}
-	}
-	return scores
+	chance := equity(r.Cards[0], r.Cards[1], r.Board[:[...]int{0, 3, 4}[street]])
+	return AllIn{street, [2]float64{chance, 1 - chance}}, true
 }
 
 // equity is how often hole beats other once the board is dealt out, counting a split as half. From the flop on
@@ -134,6 +47,12 @@ func equity(hole, other [2]Card, board []Card) float64 {
 	copy(theirs, other[:])
 	copy(theirs[2:], board)
 	rest := len(board)
+	// Sampling is seeded by the cards, so a hand always gets the same chances.
+	var seed uint64
+	for _, c := range slices.Concat(hole[:], other[:], board) {
+		seed = seed*53 + uint64(c) + 1
+	}
+	rng := rand.New(rand.NewPCG(seed, seed))
 	won, deals := 0.0, 0
 	compare := func() {
 		copy(theirs[2+rest:], mine[2+rest:])
@@ -163,7 +82,7 @@ func equity(hole, other [2]Card, board []Card) float64 {
 	default:
 		for range equitySamples {
 			for k := range 5 - rest {
-				j := k + rand.IntN(len(deck)-k)
+				j := k + rng.IntN(len(deck)-k)
 				deck[k], deck[j] = deck[j], deck[k]
 				mine[2+rest+k] = deck[k]
 			}

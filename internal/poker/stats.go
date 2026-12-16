@@ -1,0 +1,180 @@
+package poker
+
+// A Ratio is how often something happened out of the times it could have.
+type Ratio struct {
+	Did, Could int
+}
+
+func (r *Ratio) count(did bool) {
+	r.Could++
+	if did {
+		r.Did++
+	}
+}
+
+// Stats are the numbers poker trackers keep on a player, added up over any number of hands. Winnings are in big
+// blinds of the hand they were won in, so hands at different blinds add up fairly.
+type Stats struct {
+	Hands int
+	Won   float64
+	// AllInWon is Won with the luck taken out of all-ins: a hand whose chips all went in before the river counts
+	// as winning the share of the pot the player's chance was worth at that moment.
+	AllInWon float64
+	// ShowdownWon and NoShowdownWon split Won by whether the hand reached showdown.
+	ShowdownWon, NoShowdownWon float64
+
+	VPIP, PFR, ThreeBet, FoldToThreeBet, FourBet, Steal, FoldToSteal, Limp Ratio
+	CBet, FoldToCBet, RaiseCBet, DonkBet, CheckRaise                       Ratio
+	WTSD, WSD, WWSF                                                        Ratio
+	// Bets, Raises, Calls and Folds count actions after the flop, where aggression is measured.
+	Bets, Raises, Calls, Folds int
+}
+
+// Add counts one hand for the player in seat, given the stacks both seats started it with.
+func (s *Stats) Add(r *Result, seat int, start [2]int) {
+	s.Hands++
+	big := float64(r.Big)
+	won := float64(r.Stacks[seat]-start[seat]) / big
+	s.Won += won
+	if r.Showdown {
+		s.ShowdownWon += won
+	} else {
+		s.NoShowdownWon += won
+	}
+	if all, ok := AllInOf(r); ok {
+		won += (all.Chances[seat]*float64(r.Won[0]+r.Won[1]) - float64(r.Won[seat])) / big
+	}
+	s.AllInWon += won
+
+	var (
+		raises    = 1  // bets before the flop, counting the big blind
+		aggressor = -1 // the last player to raise before the flop
+		opened    bool // the player made the first raise before the flop
+		flopBet   = -1 // who bet first on the flop
+		cbet      bool // that first flop bet was a continuation bet
+		checked   bool // the player checked the flop before anyone bet
+		answered  bool // the player has acted on the first flop bet
+		vpip, pfr bool
+		folded    bool
+		acted     [2]bool
+		street    = Preflop
+	)
+	replay(r, start, func(m Move, stack, bet [2]int) {
+		if m.Street != street {
+			street, acted = m.Street, [2]bool{}
+		}
+		p, o := m.Seat, 1-m.Seat
+		aggressive := m.Action == Bet || m.Action == Raise
+		canRaise := stack[o] > 0 && stack[p]+bet[p] > bet[o]
+		mine := p == seat
+		switch {
+		case mine && m.Street == Preflop:
+			if !acted[p] {
+				s.VPIP.Could++
+				s.PFR.Could++
+				if p == r.Button {
+					s.Steal.count(aggressive)
+					s.Limp.count(m.Action == Call)
+				} else if raises == 2 {
+					s.FoldToSteal.count(m.Action == Fold)
+				}
+			}
+			switch {
+			case raises == 2 && aggressor == o && canRaise:
+				s.ThreeBet.count(aggressive)
+			case raises == 3 && opened:
+				s.FoldToThreeBet.count(m.Action == Fold)
+				if canRaise {
+					s.FourBet.count(aggressive)
+				}
+			}
+			vpip = vpip || m.Action == Call || aggressive
+			pfr = pfr || aggressive
+			folded = folded || m.Action == Fold
+		case mine && m.Street == Flop:
+			switch {
+			case !acted[p] && flopBet < 0 && aggressor == p:
+				s.CBet.count(aggressive)
+			case !acted[p] && flopBet < 0 && aggressor == o && !acted[o]:
+				s.DonkBet.count(aggressive)
+			}
+			if flopBet == o && !answered {
+				answered = true
+				if cbet {
+					s.FoldToCBet.count(m.Action == Fold)
+					if canRaise {
+						s.RaiseCBet.count(m.Action == Raise)
+					}
+				}
+				if checked && canRaise {
+					s.CheckRaise.count(m.Action == Raise)
+				}
+			}
+			checked = checked || !acted[p] && flopBet < 0 && m.Action == Check
+		}
+		if aggressive && m.Street == Preflop {
+			raises++
+			aggressor = p
+			opened = opened || mine && raises == 2
+		}
+		if m.Action == Bet && m.Street == Flop {
+			flopBet, cbet = p, p == aggressor && !acted[p]
+		}
+		acted[p] = true
+	})
+	if vpip {
+		s.VPIP.Did++
+	}
+	if pfr {
+		s.PFR.Did++
+	}
+
+	for _, m := range r.Moves {
+		if m.Seat != seat || m.Street == Preflop {
+			continue
+		}
+		switch m.Action {
+		case Bet:
+			s.Bets++
+		case Raise:
+			s.Raises++
+		case Call:
+			s.Calls++
+		case Fold:
+			s.Folds++
+		}
+	}
+	if len(r.Board) >= 3 && !folded {
+		s.WTSD.count(r.Showdown)
+		s.WWSF.count(r.Won[seat] > 0)
+	}
+	if r.Showdown {
+		s.WSD.count(r.Won[seat] > 0)
+	}
+}
+
+// replay walks a hand's moves, showing what each seat had behind and had bet on the street before each one.
+func replay(r *Result, start [2]int, visit func(m Move, stack, bet [2]int)) {
+	stack, bet := start, [2]int{}
+	post := func(seat, blind int) {
+		bet[seat] = min(blind, stack[seat])
+		stack[seat] -= bet[seat]
+	}
+	post(r.Button, r.Small)
+	post(1-r.Button, r.Big)
+	street := Preflop
+	for _, m := range r.Moves {
+		if m.Street != street {
+			street, bet = m.Street, [2]int{}
+		}
+		visit(m, stack, bet)
+		switch m.Action {
+		case Call:
+			stack[m.Seat] -= m.Amount
+			bet[m.Seat] += m.Amount
+		case Bet, Raise:
+			stack[m.Seat] -= m.Amount - bet[m.Seat]
+			bet[m.Seat] = m.Amount
+		}
+	}
+}

@@ -8,205 +8,292 @@
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { background: #111214; color: #dbdee1; font-family: Inter, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"; font-size: 15px; line-height: 1.45; }
-  main { max-width: 1080px; margin: 0 auto; padding: 28px 16px 64px; }
+  main { max-width: 1080px; margin: 0 auto; padding: 0 16px 64px; }
   a { color: #8ea1ff; text-decoration: none; }
   a:hover { text-decoration: underline; }
-  h1 { font-size: 30px; font-weight: 900; letter-spacing: -.6px; color: #f2f3f5; line-height: 1.2; }
-  h2 { font-size: 13px; font-weight: 900; letter-spacing: 1.3px; text-transform: uppercase; color: #949ba4; margin: 34px 0 12px; }
+  nav { max-width: 1080px; margin: 0 auto; padding: 18px 16px 6px; display: flex; align-items: center; gap: 12px; }
+  nav .brand { font-size: 18px; font-weight: 900; color: #f2f3f5; letter-spacing: -.3px; }
+  nav .brand:hover { text-decoration: none; }
+  nav .crumb { color: #80848e; font-weight: 600; }
+  h1 { font-size: 32px; font-weight: 900; letter-spacing: -.7px; color: #f2f3f5; line-height: 1.15; }
+  h2 { font-size: 13px; font-weight: 900; letter-spacing: 1.3px; text-transform: uppercase; color: #949ba4; margin: 36px 0 12px; }
   b { color: #f2f3f5; font-weight: 800; }
   .muted { color: #949ba4; }
+  .small { font-size: 13px; }
+  .up { color: #3ccf7a; } .down { color: #ff6b6e; }
   .panel { background: #1e1f22; border: 1px solid #2b2d31; border-radius: 16px; padding: 16px; }
+  .panel.flush { padding: 6px 0; }
   .avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; background: #2b2d31; }
-  .avatar.big { width: 56px; height: 56px; }
-  .player { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; color: #f2f3f5; min-width: 0; }
-  .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
-  .sub { display: block; font-size: 13px; font-weight: 600; color: #80848e; white-space: normal; max-width: 260px; }
+  .avatar.big { width: 72px; height: 72px; }
+  .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+  .pill.won { background: rgba(35,165,90,.18); color: #3ccf7a; } .pill.lost { background: rgba(242,63,67,.16); color: #ff6b6e; }
+  .pill.quiet { background: #2b2d31; color: #b5bac1; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th { text-align: left; font-size: 12px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: #80848e; padding: 0 10px 10px; white-space: nowrap; }
+  th { text-align: left; font-size: 12px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: #80848e; padding: 8px 10px; white-space: nowrap; }
+  th[title] { cursor: help; text-decoration: underline dotted #4e5058; text-underline-offset: 4px; }
   td { padding: 10px; border-top: 1px solid #2b2d31; white-space: nowrap; }
-  tr td:first-child, tr th:first-child { padding-left: 4px; }
   .num { text-align: right; }
-  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; }
-  .good { background: rgba(35,165,90,.18); color: #3ccf7a; }
-  .bad { background: rgba(242,63,67,.16); color: #ff6b6e; }
-  .tagline { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; color: #949ba4; font-weight: 600; }
-  .legend { margin-top: 12px; font-size: 13px; color: #80848e; }
-  .seatline { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-  .highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
-  .highlight { display: block; color: inherit; }
-  a.highlight:hover { text-decoration: none; border-color: #4e5058; }
-  .highlight .label { font-size: 12px; font-weight: 900; letter-spacing: 1px; text-transform: uppercase; color: #f0b232; margin-bottom: 4px; }
-  .highlight .more { margin-top: 8px; font-size: 13px; font-weight: 700; color: #8ea1ff; }
+  .sticky { position: sticky; left: 0; background: #1e1f22; z-index: 1; }
+  .who { display: flex; align-items: center; gap: 10px; color: #f2f3f5; font-weight: 700; min-width: 0; }
+  .who:hover { text-decoration: none; }
+  .who:hover .name { text-decoration: underline; }
+  .rows a.row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; color: inherit; border-top: 1px solid #2b2d31; }
+  .rows a.row:first-child { border-top: 0; }
+  .rows a.row:hover { background: #232428; text-decoration: none; }
+  .grow { flex: 1; min-width: 0; }
+  .chev { color: #4e5058; font-size: 22px; font-weight: 700; }
+  details.glossary { margin-top: 12px; }
+  details.glossary summary { cursor: pointer; color: #8ea1ff; font-weight: 700; font-size: 14px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin-top: 10px; font-size: 14px; }
+  dt { font-weight: 800; color: #f2f3f5; } dd { color: #949ba4; }
+  .plot { position: relative; height: 240px; margin: 12px 8px 30px 56px; }
+  .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .plot polyline { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .plot polyline.dashed { stroke-dasharray: 7 6; }
+  .plot .guide { position: absolute; left: 0; right: 0; border-top: 1px solid #2b2d31; }
+  .plot .guide.zero { border-top: 1px dashed #4e5058; }
+  .plot .guide span { position: absolute; left: -10px; transform: translate(-100%, -50%); font-size: 12px; font-weight: 600; color: #80848e; }
+  .plot .end { position: absolute; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%); }
+  .plot .tick { position: absolute; top: calc(100% + 8px); transform: translateX(-50%); font-size: 12px; font-weight: 600; color: #80848e; }
+  .key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; font-weight: 600; color: #b5bac1; }
+  .key i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin-right: 8px; vertical-align: 4px; }
+  .key i.dashed { background-image: linear-gradient(90deg, transparent 50%, #1e1f22 50%) !important; background-size: 8px 4px; }
 {{template "cardcss"}}
-  .cards { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
-  .cards .gap { width: 8px; }
-  @media (max-width: 600px) {
-    h1 { font-size: 24px; }
-    th { padding: 0 6px 8px; }
-    td { padding: 8px 6px; }
-    .name { max-width: 130px; }
+  .cards { display: inline-flex; gap: 3px; vertical-align: middle; }
+  @media (max-width: 640px) {
+    h1 { font-size: 26px; }
+    th, td { padding: 8px 7px; }
+    .plot { margin-left: 46px; height: 200px; }
   }
 </style>
 </head>
 <body>
 {{template "suits"}}
-<main>
 {{end}}
 
-{{define "highlight"}}{{if .Game}}<a class="panel highlight" href="/poker/games/{{.Game}}">{{else}}<div class="panel highlight">{{end}}
-  <div class="label">{{.Title}}</div>
-  <div>{{.Text}}</div>
-  {{if .Cards}}<div class="cards" style="margin-top:8px">{{range .Cards}}{{template "mini" .}}{{end}}<span class="gap"></span>{{range .Board}}{{template "mini" .}}{{end}}</div>{{end}}
-  {{if .Game}}<div class="more">See the game →</div></a>{{else}}</div>{{end}}
-{{end}}
+{{define "plot"}}<div class="plot">
+  {{range .Guides}}<div class="guide{{if .Zero}} zero{{end}}" style="top:{{.Y}}%"><span>{{.Label}}</span></div>{{end}}
+  <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">{{range .Lines}}<polyline class="{{if .Dashed}}dashed{{end}}" points="{{.Points}}" stroke="{{.Color}}"/>{{end}}</svg>
+  {{range .Lines}}<span class="end" style="left:{{.X}}%;top:{{.Y}}%;background:{{.Color}}"></span>{{end}}
+  {{range .Ticks}}<span class="tick" style="left:{{.X}}%">{{.Label}}</span>{{end}}
+</div>
+<div class="key">{{range .Lines}}<span><i class="{{if .Dashed}}dashed{{end}}" style="background:{{.Color}}"></i>{{.Name}}</span>{{end}}</div>{{end}}
 
 {{define "games"}}{{template "site" "Poker"}}
-  <h1>Poker</h1>
-  <div class="tagline"><span><b>{{.Games}}</b> games</span><span><b>{{.Hands}}</b> hands</span></div>
+<nav><a class="brand" href="/poker">♠ Poker</a></nav>
+<main>
+  <style>
+    .totals { display: flex; gap: 28px; margin-top: 14px; }
+    .totals b { display: block; font-size: 26px; font-weight: 900; }
+    .totals span { color: #949ba4; font-weight: 600; }
+    .board tbody { counter-reset: rank; }
+    .board .who::before { counter-increment: rank; content: counter(rank); width: 16px; flex: none; color: #80848e; font-weight: 800; text-align: center; }
+  </style>
+  <h1>Leaderboard</h1>
+  <p class="muted" style="margin-top:6px">Heads-up Texas hold'em played on Discord. Pick a player or a match to see everything about it.</p>
+  <div class="totals"><div><b>{{.Games}}</b><span>matches</span></div><div><b>{{.Hands}}</b><span>hands</span></div><div><b>{{len .Players}}</b><span>players</span></div></div>
   {{if not .Games}}
-  <div class="panel" style="margin-top:24px">No games yet. Start one with <b>/poker play</b>.</div>
+  <div class="panel" style="margin-top:28px">No matches yet. Start one in Discord with <b>/poker play</b>.</div>
   {{else}}
-  <h2>Records</h2>
-  <div class="highlights">{{range .Records}}{{template "highlight" .}}{{end}}</div>
-
   <h2>Players</h2>
-  <div class="panel scroll">
-    <table>
-      <tr><th>Player</th><th class="num">Won–lost</th><th class="num">Decisions</th><th class="num">VPIP</th><th class="num">PFR</th><th class="num">Aggression</th><th class="num">Showdowns</th><th class="num">Biggest pot</th></tr>
-      {{range .Players}}
-      <tr>
-        <td><span class="player"><img class="avatar" src="{{.Player.Avatar}}" alt=""><span style="min-width:0"><span class="name" style="display:block">{{.Player.Name}}</span><span class="sub">{{.Summary}}</span></span></span></td>
-        <td class="num"><b>{{.Wins}}–{{.Losses}}</b></td><td class="num"><b>{{.Score}}</b></td>
-        <td class="num">{{.VPIP}}</td><td class="num">{{.PFR}}</td><td class="num">{{.Aggression}}</td><td class="num">{{.ShowdownWins}}</td><td class="num">{{.BiggestPot}}</td>
-      </tr>
-      {{end}}
+  <div class="panel flush scroll">
+    <table class="board">
+      <thead><tr><th class="sticky">Player</th><th class="num" title="Matches won and lost">Matches</th><th class="num" title="Hands played">Hands</th>{{range .Columns}}<th class="num" title="{{.About}}">{{.Name}}</th>{{end}}</tr></thead>
+      <tbody>
+        {{range .Players}}
+        <tr>
+          <td class="sticky"><a class="who" href="/poker/players/{{.Player.ID}}"><img class="avatar" src="{{.Player.Avatar}}" alt=""><span class="name" style="max-width:170px">{{.Player.Name}}</span></a></td>
+          <td class="num"><b>{{.Wins}}–{{.Losses}}</b></td>
+          <td class="num">{{.Stats.Hands}}</td>
+          {{range .Values}}<td class="num{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}" title="{{.Sample}}">{{.Text}}</td>{{end}}
+        </tr>
+        {{end}}
+      </tbody>
     </table>
-    <div class="legend">Decisions is the share of a player's calls, folds, bets and raises that were right against what the other player really had. VPIP is how often they put chips in before the flop, PFR how often they raised before the flop, aggression how many bets and raises they made for each call, and showdowns how often they won when the cards were turned over.</div>
   </div>
+  <details class="glossary"><summary>What these stats mean</summary>
+    <dl>{{range .Columns}}<dt>{{.Name}}</dt><dd>{{.About}}</dd>{{end}}</dl>
+  </details>
 
-  <h2>Games</h2>
-  <div class="panel scroll">
-    <table>
-      <tr><th>Game</th><th>When</th><th class="num">Hands</th><th class="num">Decisions</th><th></th></tr>
-      {{range .Recent}}
-      <tr>
-        <td><a href="/poker/games/{{.ID}}"><span class="player"><img class="avatar" src="{{.Winner.Avatar}}" alt=""><span class="name" style="max-width:320px">{{.Winner.Name}} beat {{.Loser.Name}}</span></span></a></td>
-        <td class="muted">{{.When}}</td>
-        <td class="num">{{.Hands}}</td>
-        <td class="num">{{index .Scores 0}} · {{index .Scores 1}}</td>
-        <td>{{if .Conceded}}<span class="pill bad">Conceded</span>{{end}}</td>
-      </tr>
-      {{end}}
-    </table>
-    <div class="legend">Decisions are the winner's, then the loser's.</div>
+  <h2>Matches</h2>
+  <div class="panel flush rows">
+    {{range .Recent}}
+    <a class="row" href="/poker/games/{{.ID}}">
+      <img class="avatar" src="{{.Winner.Avatar}}" alt="">
+      <div class="grow"><div class="name"><b>{{.Winner.Name}}</b> beat <b>{{.Loser.Name}}</b></div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · conceded{{end}}</div></div>
+      <span class="chev">›</span>
+    </a>
+    {{end}}
   </div>
   {{end}}
 </main>
 </body>
 </html>{{end}}
 
-{{define "game"}}{{template "site" "Poker game"}}
+{{define "player"}}{{template "site" .Player.Name}}
+<nav><a class="brand" href="/poker">♠ Poker</a><span class="crumb">/ {{.Player.Name}}</span></nav>
+<main>
   <style>
-    .head { display: flex; align-items: center; gap: 16px; margin-top: 18px; }
-    .plot { position: relative; height: 220px; margin: 10px 10px 30px 48px; }
-    .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-    .plot line { stroke: #2b2d31; stroke-width: 1; vector-effect: non-scaling-stroke; }
-    .plot line.half { stroke-dasharray: 4 4; }
-    .plot polyline { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-    .plot .end { position: absolute; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%); }
-    .plot .y, .plot .x { position: absolute; font-size: 12px; font-weight: 600; color: #80848e; }
-    .plot .y { left: -10px; transform: translate(-100%, -50%); }
-    .plot .x { top: calc(100% + 8px); transform: translateX(-50%); }
-    .duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
-    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 16px; margin-top: 14px; }
-    .stat .label { font-size: 12px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: #80848e; }
-    .stat .value { font-size: 19px; font-weight: 800; color: #f2f3f5; }
-    .hand { margin-bottom: 10px; }
-    .hand summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-    .hand summary::-webkit-details-marker { display: none; }
-    .hand summary::before { content: "▸"; color: #80848e; width: 10px; }
-    .hand[open] summary::before { content: "▾"; }
-    .hand .body { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-    .hand .who { min-width: 110px; max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .profile { display: flex; align-items: center; gap: 18px; margin-top: 14px; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+    .tile { background: #1e1f22; border: 1px solid #2b2d31; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 4px; }
+    .tile-name { font-size: 13px; font-weight: 800; letter-spacing: .4px; color: #b5bac1; }
+    .tile-value { font-size: 28px; font-weight: 900; color: #f2f3f5; letter-spacing: -.5px; }
+    .tile-value.up { color: #3ccf7a; } .tile-value.down { color: #ff6b6e; }
+    .meter { height: 6px; border-radius: 3px; background: #2b2d31; overflow: hidden; }
+    .meter span { display: block; height: 100%; background: #5865f2; border-radius: 3px; }
+    .tile-about { font-size: 13px; color: #949ba4; line-height: 1.35; margin-top: 2px; }
+    .tile-sample { font-size: 12px; color: #6d6f78; font-weight: 600; }
   </style>
-  <a href="/poker">← All games</a>
-  <div class="head">
-    <img class="avatar big" src="{{.Winner.Avatar}}" alt="">
+  <header class="profile">
+    <img class="avatar big" src="{{.Player.Avatar}}" alt="">
     <div style="min-width:0">
-      <h1>{{.Winner.Name}} won</h1>
-      <div class="tagline"><span>{{.When}}</span><span>{{.Length}}</span><span>{{.Ending}}</span></div>
+      <h1 class="name">{{.Player.Name}}</h1>
+      <div class="muted" style="font-weight:600;margin-top:4px"><b>{{.Wins}}</b> won · <b>{{.Losses}}</b> lost · <b>{{.Hands}}</b> hands</div>
     </div>
-  </div>
+  </header>
 
-  <h2>Chips</h2>
+  <h2>Winnings over time</h2>
   <div class="panel">
-    <div class="plot">
-      <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" role="img" aria-label="Chips after each hand">
-        <line x1="0" y1="0" x2="1000" y2="0"/><line class="half" x1="0" y1="500" x2="1000" y2="500"/><line x1="0" y1="1000" x2="1000" y2="1000"/>
-        {{range .Chart.Lines}}<polyline points="{{.Points}}" stroke="{{.Color}}"/>{{end}}
-      </svg>
-      {{range .Chart.Lines}}<span class="end" style="left:{{.X}}%;top:{{.Y}}%;background:{{.Color}}"></span>{{end}}
-      <span class="y" style="top:0">{{.Chart.Most}}</span><span class="y" style="top:50%">{{.Chart.Half}}</span><span class="y" style="top:100%">0</span>
-      {{range .Chart.Ticks}}<span class="x" style="left:{{.X}}%">{{.Label}}</span>{{end}}
-    </div>
-    <div class="tagline">{{range .Stats}}<span class="seatline"><span class="dot" style="background:{{.Color}}"></span><span class="name">{{.Player.Name}}</span></span>{{end}}<span>chips after each hand</span></div>
+    {{template "plot" .Chart}}
+    <p class="muted small" style="margin-top:8px">Big blinds won hand by hand, across every match. All-in EV is what the winnings would be if every all-in had paid out by its odds, so the gap to Won is luck.</p>
   </div>
 
-  <h2>Players</h2>
-  <div class="duo">
-    {{range .Stats}}
-    <div class="panel">
-      <span class="player"><img class="avatar" src="{{.Player.Avatar}}" alt=""><span class="name">{{.Player.Name}}</span></span>
-      <div class="stats">
-        <div class="stat"><div class="label">Decisions</div><div class="value">{{.Score}} <span class="muted" style="font-size:14px">{{.Decisions}}</span></div></div>
-        <div class="stat"><div class="label">Pots won</div><div class="value">{{.PotsWon}}</div></div>
-        <div class="stat"><div class="label">VPIP</div><div class="value">{{.VPIP}}</div></div>
-        <div class="stat"><div class="label">PFR</div><div class="value">{{.PFR}}</div></div>
-        <div class="stat"><div class="label">Aggression</div><div class="value">{{.Aggression}}</div></div>
-        <div class="stat"><div class="label">Showdowns won</div><div class="value">{{.ShowdownWins}}</div></div>
-        <div class="stat"><div class="label">Biggest pot</div><div class="value">{{.BiggestPot}}</div></div>
-        <div class="stat"><div class="label">Best hand</div><div class="value">{{.BestHand}}</div></div>
-      </div>
+  {{range .Groups}}
+  <h2>{{.Name}}</h2>
+  <div class="tiles">
+    {{range .Tiles}}
+    <div class="tile">
+      <div class="tile-name">{{.Name}}</div>
+      <div class="tile-value{{if gt .Value.Sign 0}} up{{else if lt .Value.Sign 0}} down{{end}}">{{.Value.Text}}</div>
+      {{if .Value.Bar}}<div class="meter"><span style="width:{{.Value.Width}}%"></span></div>{{end}}
+      <div class="tile-about">{{.About}}</div>
+      <div class="tile-sample">{{.Value.Sample}}</div>
     </div>
     {{end}}
   </div>
-
-  {{with .Highlights}}
-  <h2>Highlights</h2>
-  <div class="highlights">{{range .}}{{template "highlight" .}}{{end}}</div>
   {{end}}
 
-  {{with .Decisions}}
-  <h2>Decisions</h2>
-  <div class="panel scroll">
-    <table>
-      <tr><th>Hand</th><th>Player</th><th>Move</th><th></th><th class="num">Chance to win</th><th class="num">Needed</th></tr>
-      {{range .}}
-      <tr>
-        <td>{{.Hand}} <span class="muted">· {{.Street}}</span></td>
-        <td><span class="seatline"><span class="dot" style="background:{{.Color}}"></span><span class="name" style="max-width:130px">{{.Player}}</span></span></td>
-        <td>{{.Action}}</td>
-        <td>{{if .Good}}<span class="pill good">Good</span>{{else}}<span class="pill bad">Bad</span>{{end}}</td>
-        <td class="num">{{.Chance}}</td><td class="num">{{.Price}}</td>
-      </tr>
-      {{end}}
-    </table>
-    <div class="legend">Chance to win is against the other player's real cards. A call or fold is good when that chance was or wasn't worth the share of the pot it cost, and a bet or raise is good when it was ahead or got a fold.</div>
+  <h2>Matches</h2>
+  <div class="panel flush rows">
+    {{range .Played}}
+    <a class="row" href="/poker/games/{{.ID}}">
+      <img class="avatar" src="{{.Opponent.Avatar}}" alt="">
+      <div class="grow"><div class="name">vs <b>{{.Opponent.Name}}</b></div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · conceded{{end}}</div></div>
+      {{if .Won}}<span class="pill won">Won</span>{{else}}<span class="pill lost">Lost</span>{{end}}
+      <span class="chev">›</span>
+    </a>
+    {{end}}
+  </div>
+
+  <h2>Head to head</h2>
+  <div class="panel flush rows">
+    {{range .Rivals}}
+    <a class="row" href="/poker/players/{{.Player.ID}}">
+      <img class="avatar" src="{{.Player.Avatar}}" alt="">
+      <div class="grow name"><b>{{.Player.Name}}</b></div>
+      <span class="pill quiet">{{.Wins}}–{{.Losses}}</span>
+      <span class="chev">›</span>
+    </a>
+    {{end}}
+  </div>
+</main>
+</body>
+</html>{{end}}
+
+{{define "game"}}{{template "site" "Poker match"}}
+<nav><a class="brand" href="/poker">♠ Poker</a><span class="crumb">/ Match</span></nav>
+<main>
+  <style>
+    .versus { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; margin-top: 18px; text-align: center; }
+    .side { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #f2f3f5; min-width: 0; }
+    .side:hover { text-decoration: none; }
+    .side:hover .side-name { text-decoration: underline; }
+    .side-name { font-size: 20px; font-weight: 900; max-width: 100%; }
+    .vs { font-size: 14px; font-weight: 900; color: #80848e; letter-spacing: 1px; }
+    .tagline { text-align: center; color: #949ba4; font-weight: 600; margin-top: 14px; }
+    .compare .crow { display: grid; grid-template-columns: 74px 1fr 74px; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid #2b2d31; }
+    .compare .crow:first-child { border-top: 0; }
+    .cval { font-size: 18px; font-weight: 900; color: #f2f3f5; font-variant-numeric: tabular-nums; }
+    .cval.right { text-align: right; }
+    .cval.up { color: #3ccf7a; } .cval.down { color: #ff6b6e; }
+    .cmid { text-align: center; min-width: 0; }
+    .cname { font-weight: 800; color: #dbdee1; }
+    .cabout { font-size: 12px; color: #80848e; margin-top: 2px; }
+    .cbars { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+    .cbars div { height: 6px; background: #2b2d31; border-radius: 3px; overflow: hidden; display: flex; }
+    .cbars div:first-child { justify-content: flex-end; }
+    .cbars span { display: block; height: 100%; border-radius: 3px; }
+    details.hand { margin-bottom: 10px; padding: 0; }
+    details.hand summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 14px 16px; }
+    details.hand summary::-webkit-details-marker { display: none; }
+    details.hand summary::before { content: "▸"; color: #80848e; width: 10px; }
+    details.hand[open] summary::before { content: "▾"; }
+    .hnum { font-weight: 900; color: #f2f3f5; min-width: 66px; }
+    .hseat { display: inline-flex; align-items: center; gap: 6px; }
+    .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+    .hres { color: #b5bac1; font-weight: 600; flex-basis: 100%; padding-left: 24px; }
+    .hbody { padding: 0 16px 16px 40px; display: flex; flex-direction: column; gap: 10px; }
+    .street { display: grid; grid-template-columns: 70px auto 1fr; align-items: center; gap: 10px; }
+    .street .sname { font-size: 12px; font-weight: 900; letter-spacing: .6px; text-transform: uppercase; color: #80848e; }
+    .street .acts { color: #b5bac1; white-space: normal; }
+    .allin { color: #f0b232; font-weight: 700; }
+    @media (max-width: 640px) {
+      .compare .crow { grid-template-columns: 60px 1fr 60px; gap: 8px; }
+      .cval { font-size: 16px; }
+      .hbody { padding-left: 16px; }
+      .street { grid-template-columns: 56px 1fr; }
+      .street .acts { grid-column: 1 / -1; }
+    }
+  </style>
+  <header class="versus">
+    <a class="side" href="/poker/players/{{(index .Players 0).ID}}"><img class="avatar big" src="{{(index .Players 0).Avatar}}" alt=""><span class="side-name name">{{(index .Players 0).Name}}</span>{{if eq .Winner 0}}<span class="pill won">Winner</span>{{else}}<span class="pill quiet">Lost</span>{{end}}</a>
+    <span class="vs">VS</span>
+    <a class="side" href="/poker/players/{{(index .Players 1).ID}}"><img class="avatar big" src="{{(index .Players 1).Avatar}}" alt=""><span class="side-name name">{{(index .Players 1).Name}}</span>{{if eq .Winner 1}}<span class="pill won">Winner</span>{{else}}<span class="pill quiet">Lost</span>{{end}}</a>
+  </header>
+  <p class="tagline">{{.When}} · {{.Length}} · {{.Ending}}</p>
+
+  {{if .Hands}}
+  <h2>Chips</h2>
+  <div class="panel">{{template "plot" .Chart}}</div>
+  {{end}}
+
+  {{range .Groups}}
+  <h2>{{.Name}}</h2>
+  <div class="panel compare">
+    {{range .Rows}}
+    <div class="crow">
+      {{with index .Values 0}}<div class="cval{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}" title="{{.Sample}}">{{.Text}}</div>{{end}}
+      <div class="cmid">
+        <div class="cname">{{.Name}}</div>
+        {{if (index .Values 0).Bar}}<div class="cbars"><div><span style="width:{{(index .Values 0).Width}}%;background:{{index $.Colors 0}}"></span></div><div><span style="width:{{(index .Values 1).Width}}%;background:{{index $.Colors 1}}"></span></div></div>
+        {{else if (index .Values 1).Bar}}<div class="cbars"><div></div><div><span style="width:{{(index .Values 1).Width}}%;background:{{index $.Colors 1}}"></span></div></div>{{end}}
+        <div class="cabout">{{.About}}</div>
+      </div>
+      {{with index .Values 1}}<div class="cval right{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}" title="{{.Sample}}">{{.Text}}</div>{{end}}
+    </div>
+    {{end}}
   </div>
   {{end}}
 
+  {{if .Hands}}
   <h2>Hands</h2>
   {{range .Hands}}
   <details class="panel hand">
-    <summary><b>Hand {{.Number}}</b><span class="muted">Blinds {{.Blinds}} · {{.Dealer}} dealt</span><span>{{.Result}}</span></summary>
-    <div class="body">
-      {{range .Players}}<div class="seatline"><span class="who">{{.Name}}</span><span class="cards">{{range .Cards}}{{template "mini" .}}{{end}}</span></div>{{end}}
-      {{with .Board}}<div class="seatline"><span class="who muted">Board</span><span class="cards">{{range .}}{{template "mini" .}}{{end}}</span></div>{{end}}
-      {{range .Streets}}<div class="muted">{{.}}</div>{{end}}
+    <summary>
+      <span class="hnum">Hand {{.Number}}</span>
+      {{range .Seats}}<span class="hseat"><span class="dot" style="background:{{.Color}}"></span><span class="cards">{{range .Cards}}{{template "mini" .}}{{end}}</span><b class="{{if gt .Change.Sign 0}}up{{else if lt .Change.Sign 0}}down{{end}}">{{.Change.Text}}</b></span>{{end}}
+      <span class="hres">{{.Result}}</span>
+    </summary>
+    <div class="hbody">
+      <div class="muted small">Blinds {{.Blinds}} · {{.Button}} on the button</div>
+      {{range .Streets}}<div class="street"><span class="sname">{{.Name}}</span><span class="cards">{{range .Board}}{{template "mini" .}}{{end}}</span><span class="acts">{{.Actions}}</span></div>{{end}}
+      {{with .AllIn}}<div class="allin">{{.}}</div>{{end}}
     </div>
   </details>
+  {{end}}
   {{end}}
 </main>
 </body>

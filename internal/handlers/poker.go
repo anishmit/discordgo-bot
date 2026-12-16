@@ -103,10 +103,10 @@ type pokerPrompt struct {
 
 // pokerFinal is the end of a match as each player sees it.
 type pokerFinal struct {
-	lines  [2]string
-	scores string
-	links  []discordgo.MessageComponent
-	image  []byte
+	lines [2]string
+	stats string
+	links []discordgo.MessageComponent
+	image []byte
 }
 
 // pokerEdit lists the message's attachments, since an edit that doesn't would keep the old image beside the new one.
@@ -512,7 +512,7 @@ func (t *pokerTable) finish() {
 	if err != nil {
 		log.Println("Error saving poker game", err)
 	}
-	final := &pokerFinal{scores: t.scoresText(game), links: pokerLinks(id)}
+	final := &pokerFinal{stats: t.statsText(game), links: pokerLinks(id)}
 	if final.image, err = pokerRender("result", t.resultView(game)); err != nil {
 		log.Println("Error drawing poker result", err)
 	}
@@ -783,7 +783,7 @@ func pokerRules() string {
 
 func (f *pokerFinal) message(seat int) ([]discordgo.MessageComponent, []*discordgo.File) {
 	if f.image == nil {
-		return append([]discordgo.MessageComponent{pokerText(f.lines[seat] + "\n" + f.scores)}, f.links...), nil
+		return append([]discordgo.MessageComponent{pokerText(f.lines[seat] + "\n" + f.stats)}, f.links...), nil
 	}
 	return append([]discordgo.MessageComponent{pokerText(f.lines[seat]), pokerGallery("result.png")}, f.links...), []*discordgo.File{pokerFile("result.png", f.image)}
 }
@@ -920,12 +920,14 @@ func (t *pokerTable) details(seat int) string {
 	return b.String()
 }
 
-func (t *pokerTable) scoresText(game *pokerGame) string {
-	var b strings.Builder
-	for seat, score := range poker.Tally(game.Judgments) {
-		fmt.Fprintf(&b, "<@%s> %d of %d good decisions\n", t.players[seat], score.Good, score.Total)
+// statsText compares the players' stats for the end of a match that couldn't be drawn.
+func (t *pokerTable) statsText(game *pokerGame) string {
+	stats := pokerStatsOf(game)
+	var lines []string
+	for _, m := range pokerPick(pokerGroups(false), pokerResultStats...) {
+		lines = append(lines, fmt.Sprintf("%s: <@%s> **%s** · <@%s> **%s**", m.Name, t.players[0], m.value(&stats[0]).Text, t.players[1], m.value(&stats[1]).Text))
 	}
-	return strings.TrimSpace(b.String())
+	return strings.Join(lines, "\n")
 }
 
 func pokerWinner(r *poker.Result) int {

@@ -6,7 +6,6 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
-	"math"
 	"slices"
 	"sync"
 	"time"
@@ -83,18 +82,15 @@ type pokerLastView struct {
 	Board                []pokerCardView
 }
 
-type pokerScoreView struct {
-	Name               string
-	Won                bool
-	Good, Total, Score int
-	Color, Dash        string
-}
-
 type pokerResultView struct {
 	Winner, Reason string
-	Scores         []pokerScoreView
+	Names          [2]string
+	Rows           []pokerCompareRow
 	Last           *pokerLastView
 }
+
+// pokerResultStats are the stats the end of a match compares.
+var pokerResultStats = []string{"Won", "All-in EV", "VPIP", "PFR", "3-Bet", "C-Bet", "AF", "WTSD", "W$SD"}
 
 func pokerRender(name string, data any) ([]byte, error) {
 	var page bytes.Buffer
@@ -240,30 +236,13 @@ func (t *pokerTable) lastView(r *poker.Result) *pokerLastView {
 }
 
 func (t *pokerTable) resultView(game *pokerGame) pokerResultView {
-	view := pokerResultView{
-		Winner: t.names[game.Winner],
-		Reason: fmt.Sprintf("%s ran out of chips on hand %d", t.names[1-game.Winner], len(game.Hands)),
+	view := pokerResultView{Winner: t.names[game.Winner], Reason: pokerEnding(game), Names: t.names}
+	stats := pokerStatsOf(game)
+	for _, m := range pokerPick(pokerGroups(false), pokerResultStats...) {
+		view.Rows = append(view.Rows, pokerCompareRow{m.Name, m.About, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
 	}
-	if game.Conceded {
-		view.Reason = fmt.Sprintf("%s conceded on hand %d", t.names[1-game.Winner], len(game.Hands)+1)
-	} else if n := len(game.Hands); n > 0 {
+	if n := len(game.Hands); n > 0 && !game.Conceded {
 		view.Last = t.lastView(game.Hands[n-1])
-	}
-	for seat, score := range poker.Tally(game.Judgments) {
-		v := pokerScoreView{Name: t.names[seat], Won: seat == game.Winner, Good: score.Good, Total: score.Total}
-		if score.Total > 0 {
-			v.Score = (100*score.Good + score.Total/2) / score.Total
-			v.Dash = fmt.Sprintf("%.1f", 2*math.Pi*36*float64(v.Score)/100)
-			switch {
-			case v.Score >= 70:
-				v.Color = "#23a55a"
-			case v.Score >= 40:
-				v.Color = "#f0b232"
-			default:
-				v.Color = "#f23f43"
-			}
-		}
-		view.Scores = append(view.Scores, v)
 	}
 	return view
 }

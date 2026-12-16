@@ -3,6 +3,7 @@ package poker
 import (
 	"cmp"
 	"encoding/json"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -240,30 +241,96 @@ func TestSplitPot(t *testing.T) {
 	}
 }
 
-func TestScores(t *testing.T) {
-	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad 7c 2d Kh 8s 3c 5d 9h")
+// statsOf adds up every finished hand of g for each seat.
+func statsOf(g *Game) [2]Stats {
+	var stats [2]Stats
+	start := [2]int{chips(g, 0), chips(g, 1)}
+	if len(g.History) > 0 {
+		start = [2]int{(g.History[0].Stacks[0] + g.History[0].Stacks[1]) / 2, (g.History[0].Stacks[0] + g.History[0].Stacks[1]) / 2}
+	}
+	for _, r := range g.History {
+		for seat := range stats {
+			stats[seat].Add(r, seat, start)
+		}
+		start = r.Stacks
+	}
+	return stats
+}
+
+func TestStats(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000},
+		"2c 3d 4h 5s 9c 9d 9h 9s Ks",
+		"2d 3h 4s 5c Jc Jd Jh Qs Ks",
+		"2h 3s 4c 5d Tc Td Th Js Qd")
+	// Hand 1: the button limps, the big blind raises, the button 3-bets, the big blind folds.
+	mustAct(t, g, 0, Call, 0)
+	mustAct(t, g, 1, Raise, 60)
+	mustAct(t, g, 0, Raise, 180)
+	mustAct(t, g, 1, Fold, 0)
+	// Hand 2: the button opens, the big blind calls and donk bets the flop, the button folds.
+	mustAct(t, g, 1, Raise, 60)
+	mustAct(t, g, 0, Call, 0)
+	mustAct(t, g, 0, Bet, 100)
+	mustAct(t, g, 1, Fold, 0)
+	// Hand 3: the button opens and c-bets, the big blind check-raises, the button folds.
 	mustAct(t, g, 0, Raise, 60)
 	mustAct(t, g, 1, Call, 0)
 	mustAct(t, g, 1, Check, 0)
-	mustAct(t, g, 0, Check, 0)
-	mustAct(t, g, 1, Raise, 100)
+	mustAct(t, g, 0, Bet, 80)
+	mustAct(t, g, 1, Raise, 240)
 	mustAct(t, g, 0, Fold, 0)
-	// Aces raising was good and folding them was bad. Seven-two calling was bad, but its bluff got a fold.
-	review := g.Review()
-	if got := Tally(review); got != [2]Score{{Good: 1, Total: 2}, {Good: 1, Total: 2}} {
-		t.Fatalf("scores %+v", got)
+
+	stats := statsOf(g)
+	r := func(did, could int) Ratio { return Ratio{did, could} }
+	want := [2]Stats{
+		{
+			Hands: 3, Won: -1, AllInWon: -1, NoShowdownWon: -1,
+			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(1, 2), Steal: r(1, 2), FoldToSteal: r(0, 1), Limp: r(1, 2),
+			CBet: r(1, 1), DonkBet: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2),
+			Bets: 2, Folds: 1,
+		},
+		{
+			Hands: 3, Won: 1, AllInWon: 1, NoShowdownWon: 1,
+			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(0, 1), FoldToThreeBet: r(1, 1), FourBet: r(0, 1), Steal: r(1, 1), FoldToSteal: r(0, 1), Limp: r(0, 1),
+			FoldToCBet: r(0, 1), RaiseCBet: r(1, 1), DonkBet: r(0, 1), CheckRaise: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2),
+			Raises: 1, Folds: 1,
+		},
 	}
-	if bluff := review[2]; bluff.Seat != 1 || bluff.Street != Turn || bluff.Action != Bet || bluff.Amount != 100 || !bluff.Folded || bluff.Chance > 0.1 {
-		t.Fatalf("the turn bluff %+v", bluff)
+	for seat := range stats {
+		if stats[seat] != want[seat] {
+			t.Errorf("seat %d\n got %+v\nwant %+v", seat, stats[seat], want[seat])
+		}
 	}
-	if raise := review[0]; raise.Action != Raise || raise.Amount != 60 {
-		t.Fatalf("the preflop raise %+v", raise)
+}
+
+func TestAllIn(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	mustAct(t, g, 0, Raise, 60)
+	mustAct(t, g, 1, Raise, 180)
+	mustAct(t, g, 0, Call, 0)
+	mustAct(t, g, 1, Bet, 200)
+	mustAct(t, g, 0, Raise, 600)
+	mustAct(t, g, 1, Call, 0)
+	mustAct(t, g, 1, Check, 0)
+	mustAct(t, g, 0, Bet, 220)
+	mustAct(t, g, 1, Call, 0)
+	if !g.Over() || g.Winner != 0 {
+		t.Fatal("aces should have won everything")
 	}
-	if call := review[1]; call.Action != Call || call.Amount != 40 || call.Price < 0.33 || call.Price > 0.34 {
-		t.Fatalf("the preflop call %+v", call)
+	all, ok := AllInOf(g.History[0])
+	if !ok || all.Street != Turn || math.Abs(all.Chances[0]-42.0/44) > 1e-9 || math.Abs(all.Chances[1]-2.0/44) > 1e-9 {
+		t.Fatalf("all in on the turn, aces should have 42 of 44 rivers: %+v %t", all, ok)
 	}
-	if len(g.History) != 1 || g.History[0].Number != 1 || g.History[0].Stacks != [2]int{940, 1060} || g.History[0].Big != 20 {
-		t.Fatalf("history %+v", *g.History[0])
+	stats := statsOf(g)
+	if luck := stats[0].Won - stats[0].AllInWon; stats[0].Won != 50 || math.Abs(luck-2000*2.0/44/20) > 1e-9 || stats[0].AllInWon != -stats[1].AllInWon {
+		t.Fatalf("aces won 50 big blinds, 4.5 of them luck: %+v", stats[0])
+	}
+	if stats[0].Steal != (Ratio{1, 1}) || stats[0].FoldToThreeBet != (Ratio{0, 1}) || stats[0].FourBet != (Ratio{0, 1}) || stats[0].RaiseCBet != (Ratio{1, 1}) ||
+		stats[1].ThreeBet != (Ratio{1, 1}) || stats[1].CBet != (Ratio{1, 1}) || stats[0].WSD != (Ratio{1, 1}) || stats[1].WSD != (Ratio{0, 1}) {
+		t.Fatalf("stats\n%+v\n%+v", stats[0], stats[1])
+	}
+	if _, ok := AllInOf(&Result{Showdown: true, Moves: []Move{{Street: River}}}); ok {
+		t.Fatal("a hand that went all in on the river had nothing left to deal")
 	}
 }
 
@@ -371,9 +438,15 @@ func TestRandomMatches(t *testing.T) {
 			t.Fatalf("the winner should have every chip: %+v", g.Seats)
 		}
 		if match%100 == 0 {
-			for _, score := range Tally(g.Review()) {
-				if score.Good < 0 || score.Good > score.Total {
-					t.Fatalf("score %+v", score)
+			stats := statsOf(g)
+			if stats[0].Hands != g.Hands || math.Abs(stats[0].Won+stats[1].Won) > 1e-9 || math.Abs(stats[0].AllInWon+stats[1].AllInWon) > 1e-9 {
+				t.Fatalf("winnings should cancel out: %+v %+v", stats[0], stats[1])
+			}
+			for _, s := range stats {
+				for _, r := range []Ratio{s.VPIP, s.PFR, s.ThreeBet, s.FoldToThreeBet, s.FourBet, s.Steal, s.FoldToSteal, s.Limp, s.CBet, s.FoldToCBet, s.RaiseCBet, s.DonkBet, s.CheckRaise, s.WTSD, s.WSD, s.WWSF} {
+					if r.Did < 0 || r.Did > r.Could {
+						t.Fatalf("a stat happened more often than it could have: %+v", s)
+					}
 				}
 			}
 		}

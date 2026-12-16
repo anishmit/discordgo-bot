@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	StartingStack = 500
+	StartingStack = 1000
 	HandsPerLevel = 4
 )
 
@@ -88,11 +88,10 @@ type Game struct {
 	History []*Result
 	Winner  int
 
-	pot       int
-	minRaise  int
-	deck      []Card
-	shuffle   func() []Card
-	decisions []decision
+	pot      int
+	minRaise int
+	deck     []Card
+	shuffle  func() []Card
 }
 
 func NewGame(button int) *Game {
@@ -178,7 +177,6 @@ func (g *Game) Concede(seat int) {
 
 func (g *Game) act(action Action, to int) {
 	seat := g.ToAct
-	g.record(seat, action, to)
 	s, o := &g.Seats[seat], &g.Seats[1-seat]
 	m := Move{Seat: seat, Street: g.Street, Action: action}
 	switch action {
