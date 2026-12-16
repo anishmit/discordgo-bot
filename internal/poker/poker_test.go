@@ -343,6 +343,56 @@ func TestSpots(t *testing.T) {
 	}
 }
 
+func TestBarrels(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h", "Qs Qd Jc Jd 2h 7c 9s 3d 4h")
+	// Hand 1: the button opens and bets every street; the big blind calls the flop and turn, then folds.
+	mustAct(t, g, 0, Raise, 60)
+	mustAct(t, g, 1, Call, 0)
+	for street, bet := range []int{60, 120, 240} {
+		mustAct(t, g, 1, Check, 0)
+		mustAct(t, g, 0, Bet, bet)
+		mustAct(t, g, 1, [...]Action{Call, Call, Fold}[street], 0)
+	}
+	// Hand 2: the new button opens, the big blind 3-bets, the button 4-bets and the big blind folds.
+	mustAct(t, g, 1, Raise, 60)
+	mustAct(t, g, 0, Raise, 180)
+	mustAct(t, g, 1, Raise, 500)
+	mustAct(t, g, 0, Fold, 0)
+	stats := statsOf(g)
+	if s := stats[0]; s.CBet != (Ratio{1, 1}) || s.TurnCBet != (Ratio{1, 1}) || s.RiverCBet != (Ratio{1, 1}) || s.FoldToFourBet != (Ratio{1, 1}) {
+		t.Errorf("the button barrelled every street and folded to a 4-bet: %+v", s)
+	}
+	if s := stats[1]; s.FoldToCBet != (Ratio{0, 1}) || s.FoldToTurnCBet != (Ratio{0, 1}) || s.FoldToRiverCBet != (Ratio{1, 1}) || s.FourBet != (Ratio{1, 1}) || s.FoldToFourBet != (Ratio{}) {
+		t.Errorf("the big blind called two barrels, folded to the third and 4-bet: %+v", s)
+	}
+
+	checked := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	mustAct(t, checked, 0, Raise, 60)
+	mustAct(t, checked, 1, Call, 0)
+	mustAct(t, checked, 1, Check, 0)
+	mustAct(t, checked, 0, Bet, 60)
+	mustAct(t, checked, 1, Call, 0)
+	for range 4 {
+		mustAct(t, checked, checked.ToAct, Check, 0)
+	}
+	if s := statsOf(checked)[0]; s.TurnCBet != (Ratio{0, 1}) || s.RiverCBet != (Ratio{}) {
+		t.Errorf("checking the turn after a called c-bet passes up a turn c-bet, and leaves none to make on the river: %+v", s)
+	}
+}
+
+func TestStartingRank(t *testing.T) {
+	rank := func(cards string) float64 { return StartingRank([2]Card(parseCards(t, cards))) }
+	if aces := rank("As Ah"); aces != 6.0/1326 {
+		t.Errorf("aces are the best starting hand, the top 6 of 1,326: %.4f", aces)
+	}
+	if rank("Ks Kd") != 12.0/1326 || rank("Ah Kh") >= rank("Ad Kc") || rank("Ad Kc") != rank("Kc Ad") {
+		t.Errorf("kings come second, and a suited hand ranks above the same cards offsuit")
+	}
+	if worst := rank("3c 2d"); worst < 0.95 {
+		t.Errorf("three-two offsuit is about the weakest starting hand: %.3f", worst)
+	}
+}
+
 func TestAllIn(t *testing.T) {
 	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
 	mustAct(t, g, 0, Raise, 60)

@@ -1,12 +1,18 @@
 package poker
 
 import (
+	"cmp"
 	"math/bits"
 	"math/rand/v2"
 	"slices"
+	"sync"
 )
 
-const equitySamples = 2000
+const (
+	equitySamples = 2000
+	// startingSamples is how many deals rank each kind of starting hand.
+	startingSamples = 20000
+)
 
 // AllIn is a hand whose chips all went in before the river, and each seat's chance of winning at that moment.
 type AllIn struct {
@@ -102,6 +108,10 @@ func Versus(hole, other [2]Card, board []Card) Tally {
 // VersusRandom counts how often hole beats two random cards once the board is dealt out, over sampled deals
 // seeded by the known cards so the same spot always gets the same count.
 func VersusRandom(hole [2]Card, board []Card) Tally {
+	return versusRandom(hole, board, equitySamples)
+}
+
+func versusRandom(hole [2]Card, board []Card, samples int) Tally {
 	var used [52]bool
 	var seed uint64
 	for _, c := range slices.Concat(hole[:], board) {
@@ -121,7 +131,7 @@ func VersusRandom(hole [2]Card, board []Card) Tally {
 	copy(theirs[2:], board)
 	missing := 5 - len(board)
 	tally := Tally{Sampled: true}
-	for range equitySamples {
+	for range samples {
 		for k := range 2 + missing {
 			j := k + rng.IntN(len(deck)-k)
 			deck[k], deck[j] = deck[j], deck[k]
@@ -132,6 +142,53 @@ func VersusRandom(hole [2]Card, board []Card) Tally {
 		tally.add(strength(mine), strength(theirs))
 	}
 	return tally
+}
+
+var (
+	startingOnce  sync.Once
+	startingRanks [13][13]float64
+)
+
+// StartingRank is the share of the 1,326 possible starting hands at least as strong as hole, ranking the 169 kinds
+// of starting hand by their equity against a random hand.
+func StartingRank(hole [2]Card) float64 {
+	startingOnce.Do(rankStartingHands)
+	high, low := hole[0].rank(), hole[1].rank()
+	if high < low {
+		high, low = low, high
+	}
+	if hole[0].suit() == hole[1].suit() {
+		return startingRanks[high][low]
+	}
+	return startingRanks[low][high]
+}
+
+// rankStartingHands fills a 13 by 13 grid of starting hands, pairs on the diagonal, suited hands above it and
+// offsuit hands below, with the share of starting hands each is at least as strong as.
+func rankStartingHands() {
+	type kind struct {
+		high, low, combos int
+		equity            float64
+	}
+	var kinds []kind
+	for high := range 13 {
+		for low := range 13 {
+			hole, combos := [2]Card{Card(high * 4), Card(low*4 + 1)}, 12
+			switch {
+			case high == low:
+				combos = 6
+			case high > low:
+				hole[1], combos = Card(low*4), 4
+			}
+			kinds = append(kinds, kind{high, low, combos, versusRandom(hole, nil, startingSamples).Share()})
+		}
+	}
+	slices.SortFunc(kinds, func(a, b kind) int { return cmp.Compare(b.equity, a.equity) })
+	total := 0
+	for _, k := range kinds {
+		total += k.combos
+		startingRanks[k.high][k.low] = float64(total) / 1326
+	}
 }
 
 // Outs counts the cards the next street can bring that would put hole ahead of other, when hole is behind on the

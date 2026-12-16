@@ -451,7 +451,7 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	var profile pokerProfile
 	var stats poker.Stats
 	var wins, losses int
-	var won, allIn []float64
+	var won, allIn, showdown, folds []float64
 	rivals := map[string]*pokerRival{}
 	found := false
 	for _, game := range slices.Backward(games) {
@@ -478,6 +478,7 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 		for n, start := range pokerStarts(game) {
 			stats.Add(game.Hands[n], seat, start)
 			won, allIn = append(won, stats.Won), append(allIn, stats.AllInWon)
+			showdown, folds = append(showdown, stats.ShowdownWon), append(folds, stats.NoShowdownWon)
 		}
 	}
 	if !found {
@@ -496,6 +497,8 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	series := []pokerSeries{
 		{"Won", "Running total of big blinds won", "#3ccf7a", false, won},
 		{"All-in adjusted", "Running total with every hand where both players were all in before the river counted at its share of the pot by equity, as poker trackers adjust it.", "#f0b232", true, allIn},
+		{"Showdown", "Running total from hands that ended with the cards shown, the line trackers draw in blue.", "#4f8ff7", false, showdown},
+		{"Non-showdown", "Running total from hands that ended with a fold, the line trackers draw in red.", "#ef5a5a", false, folds},
 	}
 	lo, hi := 0.0, 0.0
 	for _, s := range series {
@@ -543,17 +546,25 @@ type pokerHandSeat struct {
 }
 
 // pokerMoveRow is a move as the hand history shows it: what the player did, what they held, and the arithmetic.
+// Before the flop, Rank is where the cards stand among starting hands.
 type pokerMoveRow struct {
-	Text, Holding, Color string
-	Math                 []pokerMathRow
+	Text, Holding, Rank, Color string
+	Math                       []pokerMathRow
 }
 
-// pokerStreetRow is a round of betting, with the pot as it started.
+// pokerStreetRow is a round of betting, with the pot as it started and, on the flop, the stack-to-pot ratio.
 type pokerStreetRow struct {
 	Name  string
 	Board []pokerCardView
 	Pot   int
+	SPR   string
 	Moves []pokerMoveRow
+}
+
+// pokerBigPot is one of the largest pots of a match.
+type pokerBigPot struct {
+	Hand, Pot int
+	Result    string
 }
 
 type pokerHandRow struct {
@@ -562,6 +573,7 @@ type pokerHandRow struct {
 	Button    string
 	Seats     [2]pokerHandSeat
 	Effective string
+	M         string
 	Streets   []pokerStreetRow
 	Result    string
 	AllIn     string
@@ -577,6 +589,7 @@ type pokerMatch struct {
 	Chart   pokerPlot
 	Key     []pokerCompareGroup
 	More    []pokerCompareGroup
+	Biggest []pokerBigPot
 	Hands   []pokerHandRow
 }
 
@@ -595,7 +608,10 @@ func pokerMatchOf(game *pokerGame) pokerMatch {
 	starts := pokerStarts(game)
 	for n, h := range game.Hands {
 		view.Hands = append(view.Hands, pokerHandRowOf(game, h, starts[n]))
+		view.Biggest = append(view.Biggest, pokerBigPot{h.Number, h.Won[0] + h.Won[1], view.Hands[n].Result})
 	}
+	slices.SortStableFunc(view.Biggest, func(a, b pokerBigPot) int { return cmp.Compare(b.Pot, a.Pot) })
+	view.Biggest = view.Biggest[:min(len(view.Biggest), pokerBigPots)]
 	if len(game.Hands) > 0 {
 		each := float64(starts[0][0])
 		series := make([]pokerSeries, 2)
@@ -630,6 +646,9 @@ func pokerActionText(action poker.Action, amount int) string {
 	return fmt.Sprintf("Raise to %d", amount)
 }
 
+// pokerBigPots is how many of a match's largest pots its page lists.
+const pokerBigPots = 3
+
 // pokerHandRowOf lays a hand out move by move.
 func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int) pokerHandRow {
 	name := func(seat int) string { return game.Players[seat].Name }
@@ -638,6 +657,7 @@ func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int) pokerHandRow
 		Blinds:    fmt.Sprintf("%d/%d", h.Small, h.Big),
 		Button:    name(h.Button),
 		Effective: strconv.FormatFloat(float64(min(start[0], start[1]))/float64(h.Big), 'f', 1, 64),
+		M:         strconv.FormatFloat(float64(min(start[0], start[1]))/float64(h.Small+h.Big), 'f', 1, 64),
 	}
 	for seat := range game.Players {
 		row.Seats[seat] = pokerHandSeat{name(seat), pokerPlayerColor[seat], pokerCardViews(h.Cards[seat][:]...), start[seat], pokerChips(h.Stacks[seat] - start[seat])}
@@ -655,17 +675,24 @@ func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int) pokerHandRow
 			}
 			if len(round.Moves) == 0 {
 				round.Pot = spot.Pot
+				if street == poker.Flop {
+					round.SPR = strconv.FormatFloat(float64(min(spot.Stacks[0], spot.Stacks[1]))/float64(spot.Pot), 'f', 1, 64)
+				}
 			}
 			text := name(spot.Seat) + " " + strings.ToLower(pokerActionText(spot.Action, spot.Amount))
 			if spot.AllIn {
 				text += " (all in)"
 			}
-			round.Moves = append(round.Moves, pokerMoveRow{
+			move := pokerMoveRow{
 				Text:    text,
 				Holding: poker.Describe(h.Cards[spot.Seat], spot.Board),
 				Color:   pokerPlayerColor[spot.Seat],
 				Math:    pokerMathOf(pokerOddsOf(h, spots[k]), name(spot.Seat), name(1-spot.Seat)),
-			})
+			}
+			if street == poker.Preflop {
+				move.Rank = pokerTop(poker.StartingRank(h.Cards[spot.Seat]))
+			}
+			round.Moves = append(round.Moves, move)
 		}
 		if len(round.Moves) > 0 || len(round.Board) > 0 {
 			row.Streets = append(row.Streets, round)
@@ -677,6 +704,14 @@ func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int) pokerHandRow
 			name(0), all.Chances[0]*100, name(1), all.Chances[1]*100)
 	}
 	return row
+}
+
+// pokerTop writes a share of starting hands, like "top 12%".
+func pokerTop(share float64) string {
+	if share < 0.01 {
+		return fmt.Sprintf("top %.1f%%", 100*share)
+	}
+	return fmt.Sprintf("top %.0f%%", 100*share)
 }
 
 func pokerHandResult(game *pokerGame, h *poker.Result) string {

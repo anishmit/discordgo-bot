@@ -121,6 +121,9 @@ func pokerGroups(perHundred bool) []pokerGroup {
 			{"4-Bet", "Re-raised a re-raise",
 				"When they raised, got re-raised and could raise again, the share of times they did.", false,
 				share(func(s *poker.Stats) poker.Ratio { return s.FourBet })},
+			{"Fold to 4-Bet", "Folded to a 4-bet",
+				"When they re-raised before the flop and got raised again, the share of times they gave up.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FoldToFourBet })},
 			{"Steal", "Opened with a raise",
 				"On the button, which posts the small blind and acts first before the flop, the share of hands " +
 					"they started with a raise.", false, share(func(s *poker.Stats) poker.Ratio { return s.Steal })},
@@ -147,6 +150,22 @@ func pokerGroups(perHundred bool) []pokerGroup {
 			{"Check-Raise", "Checked, then raised",
 				"When they checked on the flop and the other player bet, the share of times they raised.", false,
 				share(func(s *poker.Stats) poker.Ratio { return s.CheckRaise })},
+			{"Turn C-Bet", "Turn continuation bet",
+				"When their continuation bet on the flop was called and they could bet first on the turn, the share " +
+					"of times they bet again. Also called a second barrel.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.TurnCBet })},
+			{"Fold to Turn C-Bet", "Folded to a turn continuation bet",
+				"When the other player bet the turn after their called continuation bet on the flop, the share of " +
+					"times they gave up.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FoldToTurnCBet })},
+			{"River C-Bet", "River continuation bet",
+				"When their continuation bet on the turn was called and they could bet first on the river, the share " +
+					"of times they bet again. Also called a third barrel.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.RiverCBet })},
+			{"Fold to River C-Bet", "Folded to a river continuation bet",
+				"When the other player bet the river after their called continuation bet on the turn, the share of " +
+					"times they gave up.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FoldToRiverCBet })},
 		}},
 	}
 }

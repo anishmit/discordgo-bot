@@ -25,9 +25,10 @@ type Stats struct {
 	// WonSquares and AllInSquares add up each hand's result squared, for how widely results vary.
 	WonSquares, AllInSquares float64
 
-	VPIP, PFR, ThreeBet, FoldToThreeBet, FourBet, Steal, FoldToSteal, Limp Ratio
-	CBet, FoldToCBet, RaiseCBet, DonkBet, CheckRaise                       Ratio
-	WTSD, WSD, WWSF                                                        Ratio
+	VPIP, PFR, ThreeBet, FoldToThreeBet, FourBet, FoldToFourBet, Steal, FoldToSteal, Limp Ratio
+	CBet, FoldToCBet, RaiseCBet, DonkBet, CheckRaise                                      Ratio
+	TurnCBet, FoldToTurnCBet, RiverCBet, FoldToRiverCBet                                  Ratio
+	WTSD, WSD, WWSF                                                                       Ratio
 	// Bets, Raises, Calls and Folds count actions after the flop, where aggression is measured.
 	Bets, Raises, Calls, Folds int
 }
@@ -52,20 +53,35 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 	s.AllInSquares += won * won
 
 	var (
-		raises    = 1  // bets before the flop, counting the big blind
-		aggressor = -1 // the last player to raise before the flop
-		opened    bool // the player made the first raise before the flop
-		flopBet   = -1 // who bet first on the flop
-		cbet      bool // that first flop bet was a continuation bet
-		checked   bool // the player checked the flop before anyone bet
-		answered  bool // the player has acted on the first flop bet
-		vpip, pfr bool
-		folded    bool
-		acted     [2]bool
-		street    = Preflop
+		raises      = 1  // bets before the flop, counting the big blind
+		aggressor   = -1 // the last player to raise before the flop
+		threeBettor = -1 // who made the third bet before the flop
+		opened      bool // the player made the first raise before the flop
+		flopBet     = -1 // who bet first on the flop
+		cbet        bool // that first flop bet was a continuation bet
+		checked     bool // the player checked the flop before anyone bet
+		answered    bool // the player has acted on the first flop bet
+		// From the flop on: who can make a continuation bet on this street, who bet first on it, whether that was a
+		// continuation bet, and whether the other player has answered it and called.
+		lead, opener          = -1, -1
+		continuation, replied bool
+		kept                  bool
+		vpip, pfr             bool
+		folded                bool
+		acted                 [2]bool
+		street                = Preflop
 	)
 	replay(r, start, func(m Move, stack, bet [2]int) {
 		if m.Street != street {
+			switch {
+			case m.Street == Flop:
+				lead = aggressor
+			case continuation && kept:
+				lead = opener
+			default:
+				lead = -1
+			}
+			opener, continuation, replied, kept = -1, false, false, false
 			street, acted = m.Street, [2]bool{}
 		}
 		p, o := m.Seat, 1-m.Seat
@@ -92,6 +108,8 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 				if canRaise {
 					s.FourBet.count(aggressive)
 				}
+			case raises == 4 && threeBettor == p:
+				s.FoldToFourBet.count(m.Action == Fold)
 			}
 			vpip = vpip || m.Action == Call || aggressive
 			pfr = pfr || aggressive
@@ -116,11 +134,31 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 				}
 			}
 			checked = checked || !acted[p] && flopBet < 0 && m.Action == Check
+		case mine && m.Street >= Turn:
+			bets, folds := &s.TurnCBet, &s.FoldToTurnCBet
+			if m.Street == River {
+				bets, folds = &s.RiverCBet, &s.FoldToRiverCBet
+			}
+			if !acted[p] && opener < 0 && lead == p {
+				bets.count(aggressive)
+			}
+			if opener == o && continuation && !replied {
+				folds.count(m.Action == Fold)
+			}
+		}
+		if opener == o && continuation && !replied {
+			replied, kept = true, m.Action == Call
+		}
+		if m.Action == Bet && opener < 0 && m.Street >= Flop {
+			opener, continuation = p, p == lead && !acted[p]
 		}
 		if aggressive && m.Street == Preflop {
 			raises++
 			aggressor = p
 			opened = opened || mine && raises == 2
+			if raises == 3 {
+				threeBettor = p
+			}
 		}
 		if m.Action == Bet && m.Street == Flop {
 			flopBet, cbet = p, p == aggressor && !acted[p]
