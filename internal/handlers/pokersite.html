@@ -17,10 +17,16 @@
   nav .crumb { color: #80848e; font-weight: 600; }
   h1 { font-size: 32px; font-weight: 900; letter-spacing: -.7px; color: #f2f3f5; line-height: 1.15; }
   h2 { font-size: 13px; font-weight: 900; letter-spacing: 1.3px; text-transform: uppercase; color: #949ba4; margin: 36px 0 12px; }
+  h3 { font-size: 13px; font-weight: 800; color: #b5bac1; margin: 20px 0 10px; }
   b { color: #f2f3f5; font-weight: 800; }
   .muted { color: #949ba4; }
   .small { font-size: 13px; }
   .up { color: #3ccf7a; } .down { color: #ff6b6e; }
+  .tip { cursor: help; text-decoration: underline dotted #5c5e66; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  .bubble { position: fixed; z-index: 10; max-width: min(340px, calc(100vw - 16px)); padding: 10px 12px; border-radius: 10px; background: #0b0c0e;
+    border: 1px solid #3a3c43; color: #dbdee1; font-size: 13px; font-weight: 500; line-height: 1.5; white-space: pre-line; text-align: left;
+    box-shadow: 0 10px 28px rgba(0,0,0,.55); pointer-events: none; opacity: 0; transition: opacity .12s; }
+  .bubble.on { opacity: 1; }
   .panel { background: #1e1f22; border: 1px solid #2b2d31; border-radius: 16px; padding: 16px; }
   .panel.flush { padding: 6px 0; }
   .avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; background: #2b2d31; }
@@ -32,22 +38,22 @@
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th { text-align: left; font-size: 12px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: #80848e; padding: 8px 10px; white-space: nowrap; }
-  th[title] { cursor: help; text-decoration: underline dotted #4e5058; text-underline-offset: 4px; }
   td { padding: 10px; border-top: 1px solid #2b2d31; white-space: nowrap; }
   .num { text-align: right; }
   .sticky { position: sticky; left: 0; background: #1e1f22; z-index: 1; }
   .who { display: flex; align-items: center; gap: 10px; color: #f2f3f5; font-weight: 700; min-width: 0; }
   .who:hover { text-decoration: none; }
   .who:hover .name { text-decoration: underline; }
-  .rows a.row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; color: inherit; border-top: 1px solid #2b2d31; }
-  .rows a.row:first-child { border-top: 0; }
+  .rows .row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; color: inherit; border-top: 1px solid #2b2d31; }
+  .rows .row:first-child { border-top: 0; }
   .rows a.row:hover { background: #232428; text-decoration: none; }
   .grow { flex: 1; min-width: 0; }
   .chev { color: #4e5058; font-size: 22px; font-weight: 700; }
-  details.glossary { margin-top: 12px; }
-  details.glossary summary { cursor: pointer; color: #8ea1ff; font-weight: 700; font-size: 14px; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin-top: 10px; font-size: 14px; }
-  dt { font-weight: 800; color: #f2f3f5; } dd { color: #949ba4; }
+  details.more > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 8px; margin: 30px 0 4px; font-size: 13px;
+    font-weight: 900; letter-spacing: 1.3px; text-transform: uppercase; color: #949ba4; }
+  details.more > summary::-webkit-details-marker { display: none; }
+  details.more > summary::before { content: "▸"; }
+  details.more[open] > summary::before { content: "▾"; }
   .plot { position: relative; height: 240px; margin: 12px 8px 30px 56px; }
   .plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .plot polyline { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
@@ -73,13 +79,42 @@
 {{template "suits"}}
 {{end}}
 
+{{define "end"}}<script>
+(() => {
+  const bubble = document.body.appendChild(document.createElement("div"));
+  bubble.className = "bubble";
+  bubble.setAttribute("role", "tooltip");
+  const show = el => {
+    bubble.textContent = el.dataset.tip;
+    bubble.classList.add("on");
+    const r = el.getBoundingClientRect(), b = bubble.getBoundingClientRect();
+    bubble.style.top = (r.top - b.height - 8 >= 8 ? r.top - b.height - 8 : r.bottom + 8) + "px";
+    bubble.style.left = Math.min(Math.max(8, r.left + r.width / 2 - b.width / 2), innerWidth - b.width - 8) + "px";
+  };
+  const hide = () => bubble.classList.remove("on");
+  document.addEventListener("pointerover", e => {
+    const el = e.target.closest("[data-tip]");
+    if (el) show(el); else if (e.pointerType === "mouse") hide();
+  });
+  document.addEventListener("focusin", e => {
+    const el = e.target.closest("[data-tip]");
+    if (el) show(el);
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("click", e => { if (!e.target.closest("[data-tip]")) hide(); });
+  addEventListener("scroll", hide, { passive: true });
+})();
+</script>
+</body>
+</html>{{end}}
+
 {{define "plot"}}<div class="plot">
   {{range .Guides}}<div class="guide{{if .Zero}} zero{{end}}" style="top:{{.Y}}%"><span>{{.Label}}</span></div>{{end}}
   <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">{{range .Lines}}<polyline class="{{if .Dashed}}dashed{{end}}" points="{{.Points}}" stroke="{{.Color}}"/>{{end}}</svg>
   {{range .Lines}}<span class="end" style="left:{{.X}}%;top:{{.Y}}%;background:{{.Color}}"></span>{{end}}
   {{range .Ticks}}<span class="tick" style="left:{{.X}}%">{{.Label}}</span>{{end}}
 </div>
-<div class="key">{{range .Lines}}<span><i class="{{if .Dashed}}dashed{{end}}" style="background:{{.Color}}"></i>{{.Name}}</span>{{end}}</div>{{end}}
+<div class="key">{{range .Lines}}<span class="tip" tabindex="0" data-tip="{{.Tip}}"><i class="{{if .Dashed}}dashed{{end}}" style="background:{{.Color}}"></i>{{.Name}}</span>{{end}}</div>{{end}}
 
 {{define "games"}}{{template "site" "Poker"}}
 <nav><a class="brand" href="/poker">♠ Poker</a></nav>
@@ -90,91 +125,115 @@
     .totals span { color: #949ba4; font-weight: 600; }
     .board tbody { counter-reset: rank; }
     .board .who::before { counter-increment: rank; content: counter(rank); width: 16px; flex: none; color: #80848e; font-weight: 800; text-align: center; }
+    .primer { margin-top: 22px; }
+    .primer summary { cursor: pointer; font-weight: 800; color: #f2f3f5; }
+    .primer ol { margin: 12px 0 0 20px; display: flex; flex-direction: column; gap: 8px; color: #b5bac1; }
+    .primer li::marker { color: #80848e; font-weight: 800; }
   </style>
   <h1>Leaderboard</h1>
-  <p class="muted" style="margin-top:6px">Heads-up Texas hold'em played on Discord. Pick a player or a match to see everything about it.</p>
-  <div class="totals"><div><b>{{.Games}}</b><span>matches</span></div><div><b>{{.Hands}}</b><span>hands</span></div><div><b>{{len .Players}}</b><span>players</span></div></div>
+  <p class="muted" style="margin-top:6px">Heads-up Texas hold'em played on Discord. Hover or tap anything underlined to see what it means and how it was worked out.</p>
+  <div class="totals">
+    <div class="tip" tabindex="0" data-tip="Matches finished. A match ends when one player has every chip."><b>{{.Games}}</b><span>matches</span></div>
+    <div class="tip" tabindex="0" data-tip="Hands dealt across every match. A hand is one round of cards and betting."><b>{{.Hands}}</b><span>hands</span></div>
+    <div class="tip" tabindex="0" data-tip="People who have finished at least one match."><b>{{len .Players}}</b><span>players</span></div>
+  </div>
+
+  <details class="panel primer" open>
+    <summary>New to poker? The game in one minute</summary>
+    <ol>
+      <li>Two players each get two private cards. Five shared cards are dealt face up in three steps: three at once (the <span class="tip" tabindex="0" data-tip="The first three shared cards. &quot;Before the flop&quot; means the betting round before any shared cards are out.">flop</span>), then one (the <span class="tip" tabindex="0" data-tip="The fourth shared card.">turn</span>), then one more (the <span class="tip" tabindex="0" data-tip="The fifth and last shared card.">river</span>).</li>
+      <li>A player's hand is the best five of their seven cards: their two plus the five shared. Hand types are ranked by how rare they are: straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card.</li>
+      <li>Before the cards, two forced bets called <span class="tip" tabindex="0" data-tip="Forced bets so every hand has something to win. They start at {{.Setup.Small}} and {{.Setup.Big}} chips and grow every {{.Setup.Every}} hands, so a match can't go on forever.">blinds</span> go in: the small blind ({{.Setup.Small}}) and the big blind ({{.Setup.Big}}). The player on the <span class="tip" tabindex="0" data-tip="A marker that swaps players every hand. Its player posts the small blind and acts first before the flop, and last after it.">button</span> posts the small one. Blinds grow every {{.Setup.Every}} hands.</li>
+      <li>Between the steps the players take turns to check (bet nothing), bet or raise (put in more, which the other must match to stay in), call (match it), or fold (give up, losing what they've put in).</li>
+      <li>A hand ends when someone folds, or at the <span class="tip" tabindex="0" data-tip="When the betting is over and both players are still in, the cards are revealed and the better hand wins the pot. A tie splits it.">showdown</span>. If a player bets every chip they have (<span class="tip" tabindex="0" data-tip="Betting every chip you have. Once both players are all in, no decisions are left and the remaining cards settle the hand, so the result is pure chance from there.">all in</span>), the rest is luck. A match starts at {{.Setup.Stack}} chips each and ends when one player has them all.</li>
+      <li>Results are measured in big blinds (<span class="tip" tabindex="0" data-tip="Big blinds: the size of the larger forced bet when the hand was played. Blinds grow during a match, so measuring in them makes early and late hands comparable.">bb</span>), and <span class="tip" tabindex="0" data-tip="Big blinds won per 100 hands: the average result of a hand, times 100. The standard win rate.">bb/100</span> is the average per 100 hands. With few hands everything is noisy, so every share comes with its 95% interval.</li>
+    </ol>
+  </details>
+
   {{if not .Games}}
   <div class="panel" style="margin-top:28px">No matches yet. Start one in Discord with <b>/poker play</b>.</div>
   {{else}}
   <h2>Players</h2>
   <div class="panel flush scroll">
     <table class="board">
-      <thead><tr><th class="sticky">Player</th><th class="num" title="Matches won and lost">Matches</th><th class="num" title="Hands played">Hands</th>{{range .Columns}}<th class="num" title="{{.About}}">{{.Name}}</th>{{end}}</tr></thead>
+      <thead><tr>
+        <th class="sticky"><span class="tip" tabindex="0" data-tip="Ranked by matches won, then fewest lost, then win rate.">Player</span></th>
+        <th class="num"><span class="tip" tabindex="0" data-tip="Matches won–lost. Hover a record for the share won and its 95% interval.">Matches</span></th>
+        <th class="num"><span class="tip" tabindex="0" data-tip="Hands played across all their matches.">Hands</span></th>
+        {{range .Columns}}<th class="num"><span class="tip" tabindex="0" data-tip="{{.Title}}: {{.About}}">{{.Name}}</span></th>{{end}}
+      </tr></thead>
       <tbody>
         {{range .Players}}
         <tr>
           <td class="sticky"><a class="who" href="/poker/players/{{.Player.ID}}"><img class="avatar" src="{{.Player.Avatar}}" alt=""><span class="name" style="max-width:170px">{{.Player.Name}}</span></a></td>
-          <td class="num"><b>{{.Wins}}–{{.Losses}}</b></td>
-          <td class="num">{{.Stats.Hands}}</td>
-          {{range .Values}}<td class="num{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}" title="{{.Sample}}">{{.Text}}</td>{{end}}
+          {{with .Matches}}<td class="num"><b class="tip" tabindex="0" data-tip="{{.Tip}}">{{.Text}}</b></td>{{end}}
+          <td class="num"><span class="tip" tabindex="0" data-tip="{{.Stats.Hands}} hands dealt to them">{{.Stats.Hands}}</span></td>
+          {{range .Values}}<td class="num{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}"><span class="tip" tabindex="0" data-tip="{{.Tip}}">{{.Text}}</span></td>{{end}}
         </tr>
         {{end}}
       </tbody>
     </table>
   </div>
-  <details class="glossary"><summary>What these stats mean</summary>
-    <dl>{{range .Columns}}<dt>{{.Name}}</dt><dd>{{.About}}</dd>{{end}}</dl>
-  </details>
 
   <h2>Matches</h2>
   <div class="panel flush rows">
     {{range .Recent}}
     <a class="row" href="/poker/games/{{.ID}}">
       <img class="avatar" src="{{.Winner.Avatar}}" alt="">
-      <div class="grow"><div class="name"><b>{{.Winner.Name}}</b> beat <b>{{.Loser.Name}}</b></div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · conceded{{end}}</div></div>
+      <div class="grow"><div class="name"><b>{{.Winner.Name}}</b> beat <b>{{.Loser.Name}}</b></div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · <span class="tip" tabindex="0" data-tip="The loser gave up before running out of chips.">conceded</span>{{end}}</div></div>
       <span class="chev">›</span>
     </a>
     {{end}}
   </div>
   {{end}}
 </main>
-</body>
-</html>{{end}}
+{{template "end"}}{{end}}
+
+{{define "tiles"}}<div class="tiles">
+  {{range .Tiles}}
+  <div class="tile">
+    <div class="tile-head"><span class="tip tile-title" tabindex="0" data-tip="{{.About}}">{{.Title}}</span><span class="abbr">{{.Name}}</span></div>
+    <div class="tile-value{{if gt .Value.Sign 0}} up{{else if lt .Value.Sign 0}} down{{end}}"><span class="tip" tabindex="0" data-tip="{{.Value.Tip}}">{{.Value.Text}}</span></div>
+    {{if .Value.Bar}}<div class="meter"><span class="band" style="left:{{.Value.From}}%;width:{{.Value.Span}}%"></span><span class="mark" style="left:{{.Value.Width}}%"></span></div>{{end}}
+    <div class="tile-sample">{{.Value.Sample}}{{if .Value.Bar}} · <span class="tip" tabindex="0" data-tip="A 95% interval: the range of true rates that fit what's been seen so far. It narrows as more hands are played.">95% {{.Value.Interval}}</span>{{end}}</div>
+  </div>
+  {{end}}
+</div>{{end}}
 
 {{define "player"}}{{template "site" .Player.Name}}
 <nav><a class="brand" href="/poker">♠ Poker</a><span class="crumb">/ {{.Player.Name}}</span></nav>
 <main>
   <style>
     .profile { display: flex; align-items: center; gap: 18px; margin-top: 14px; }
-    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
-    .tile { background: #1e1f22; border: 1px solid #2b2d31; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 4px; }
-    .tile-name { font-size: 13px; font-weight: 800; letter-spacing: .4px; color: #b5bac1; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 12px; }
+    .tile { background: #1e1f22; border: 1px solid #2b2d31; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+    .tile-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .tile-title { font-size: 14px; font-weight: 800; color: #dbdee1; }
+    .abbr { font-size: 11px; font-weight: 800; letter-spacing: .5px; color: #6d6f78; white-space: nowrap; }
     .tile-value { font-size: 28px; font-weight: 900; color: #f2f3f5; letter-spacing: -.5px; }
     .tile-value.up { color: #3ccf7a; } .tile-value.down { color: #ff6b6e; }
-    .meter { height: 6px; border-radius: 3px; background: #2b2d31; overflow: hidden; }
-    .meter span { display: block; height: 100%; background: #5865f2; border-radius: 3px; }
-    .tile-about { font-size: 13px; color: #949ba4; line-height: 1.35; margin-top: 2px; }
-    .tile-sample { font-size: 12px; color: #6d6f78; font-weight: 600; }
+    .meter { position: relative; height: 8px; border-radius: 4px; background: #2b2d31; }
+    .meter .band { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: rgba(88,101,242,.45); }
+    .meter .mark { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: #f2f3f5; }
+    .tile-sample { font-size: 12px; color: #80848e; font-weight: 600; }
   </style>
   <header class="profile">
     <img class="avatar big" src="{{.Player.Avatar}}" alt="">
     <div style="min-width:0">
       <h1 class="name">{{.Player.Name}}</h1>
-      <div class="muted" style="font-weight:600;margin-top:4px"><b>{{.Wins}}</b> won · <b>{{.Losses}}</b> lost · <b>{{.Hands}}</b> hands</div>
+      <div class="muted" style="font-weight:600;margin-top:4px"><span class="tip" tabindex="0" data-tip="{{.Matches.Tip}}">matches <b>{{.Matches.Text}}</b></span> · <span class="tip" tabindex="0" data-tip="Hands dealt to them across every match.">{{.Hands}} hands</span></div>
     </div>
   </header>
 
-  <h2>Winnings over time</h2>
-  <div class="panel">
-    {{template "plot" .Chart}}
-    <p class="muted small" style="margin-top:8px">Big blinds won hand by hand, across every match. All-in EV is what the winnings would be if every all-in had paid out by its odds, so the gap to Won is luck.</p>
-  </div>
+  {{range .Key}}<h2>{{.Name}}</h2>{{template "tiles" .}}{{end}}
 
-  {{range .Groups}}
-  <h2>{{.Name}}</h2>
-  <div class="tiles">
-    {{range .Tiles}}
-    <div class="tile">
-      <div class="tile-name">{{.Name}}</div>
-      <div class="tile-value{{if gt .Value.Sign 0}} up{{else if lt .Value.Sign 0}} down{{end}}">{{.Value.Text}}</div>
-      {{if .Value.Bar}}<div class="meter"><span style="width:{{.Value.Width}}%"></span></div>{{end}}
-      <div class="tile-about">{{.About}}</div>
-      <div class="tile-sample">{{.Value.Sample}}</div>
-    </div>
-    {{end}}
-  </div>
-  {{end}}
+  <h2><span class="tip" tabindex="0" data-tip="Running totals in big blinds, hand by hand across every match in order. The horizontal axis counts hands.">Winnings over time</span></h2>
+  <div class="panel">{{template "plot" .Chart}}</div>
+
+  <details class="more">
+    <summary><span class="tip" tabindex="0" data-tip="The rest of the stats poker trackers keep. Each only counts the hands where its situation came up, so they need many hands to mean much.">Every other tracker stat</span></summary>
+    {{range .More}}<h3>{{.Name}}</h3>{{template "tiles" .}}{{end}}
+  </details>
 
   <h2>Matches</h2>
   <div class="panel flush rows">
@@ -194,14 +253,26 @@
     <a class="row" href="/poker/players/{{.Player.ID}}">
       <img class="avatar" src="{{.Player.Avatar}}" alt="">
       <div class="grow name"><b>{{.Player.Name}}</b></div>
-      <span class="pill quiet">{{.Wins}}–{{.Losses}}</span>
+      <span class="pill quiet tip" tabindex="0" data-tip="Matches won–lost against {{.Player.Name}}">{{.Wins}}–{{.Losses}}</span>
       <span class="chev">›</span>
     </a>
     {{end}}
   </div>
 </main>
-</body>
-</html>{{end}}
+{{template "end"}}{{end}}
+
+{{define "compare"}}<div class="panel compare">
+  {{range .Rows}}
+  <div class="crow">
+    {{with index .Values 0}}<div class="cval{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}"><span class="tip" tabindex="0" data-tip="{{.Tip}}">{{.Text}}</span></div>{{end}}
+    <div class="cmid">
+      <div class="cname"><span class="tip" tabindex="0" data-tip="{{.About}}">{{.Title}}</span> <span class="abbr">{{.Name}}</span></div>
+      {{if or (index .Values 0).Bar (index .Values 1).Bar}}<div class="cbars"><div>{{with index .Values 0}}{{if .Bar}}<span style="width:{{.Width}}%;background:#5865f2"></span>{{end}}{{end}}</div><div>{{with index .Values 1}}{{if .Bar}}<span style="width:{{.Width}}%;background:#eb459e"></span>{{end}}{{end}}</div></div>{{end}}
+    </div>
+    {{with index .Values 1}}<div class="cval right{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}"><span class="tip" tabindex="0" data-tip="{{.Tip}}">{{.Text}}</span></div>{{end}}
+  </div>
+  {{end}}
+</div>{{end}}
 
 {{define "game"}}{{template "site" "Poker match"}}
 <nav><a class="brand" href="/poker">♠ Poker</a><span class="crumb">/ Match</span></nav>
@@ -214,14 +285,14 @@
     .side-name { font-size: 20px; font-weight: 900; max-width: 100%; }
     .vs { font-size: 14px; font-weight: 900; color: #80848e; letter-spacing: 1px; }
     .tagline { text-align: center; color: #949ba4; font-weight: 600; margin-top: 14px; }
-    .compare .crow { display: grid; grid-template-columns: 74px 1fr 74px; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid #2b2d31; }
+    .compare .crow { display: grid; grid-template-columns: 80px 1fr 80px; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid #2b2d31; }
     .compare .crow:first-child { border-top: 0; }
     .cval { font-size: 18px; font-weight: 900; color: #f2f3f5; font-variant-numeric: tabular-nums; }
     .cval.right { text-align: right; }
     .cval.up { color: #3ccf7a; } .cval.down { color: #ff6b6e; }
     .cmid { text-align: center; min-width: 0; }
     .cname { font-weight: 800; color: #dbdee1; }
-    .cabout { font-size: 12px; color: #80848e; margin-top: 2px; }
+    .abbr { font-size: 11px; font-weight: 800; letter-spacing: .5px; color: #6d6f78; margin-left: 4px; }
     .cbars { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
     .cbars div { height: 6px; background: #2b2d31; border-radius: 3px; overflow: hidden; display: flex; }
     .cbars div:first-child { justify-content: flex-end; }
@@ -236,15 +307,15 @@
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
     .hres { color: #b5bac1; font-weight: 600; flex-basis: 100%; padding-left: 24px; }
     .hbody { padding: 0 16px 16px 40px; display: flex; flex-direction: column; gap: 10px; }
-    .street { display: grid; grid-template-columns: 70px auto 1fr; align-items: center; gap: 10px; }
+    .street { display: grid; grid-template-columns: 76px auto 1fr; align-items: center; gap: 10px; }
     .street .sname { font-size: 12px; font-weight: 900; letter-spacing: .6px; text-transform: uppercase; color: #80848e; }
     .street .acts { color: #b5bac1; white-space: normal; }
     .allin { color: #f0b232; font-weight: 700; }
     @media (max-width: 640px) {
-      .compare .crow { grid-template-columns: 60px 1fr 60px; gap: 8px; }
+      .compare .crow { grid-template-columns: 62px 1fr 62px; gap: 8px; }
       .cval { font-size: 16px; }
       .hbody { padding-left: 16px; }
-      .street { grid-template-columns: 56px 1fr; }
+      .street { grid-template-columns: 62px 1fr; }
       .street .acts { grid-column: 1 / -1; }
     }
   </style>
@@ -253,48 +324,34 @@
     <span class="vs">VS</span>
     <a class="side" href="/poker/players/{{(index .Players 1).ID}}"><img class="avatar big" src="{{(index .Players 1).Avatar}}" alt=""><span class="side-name name">{{(index .Players 1).Name}}</span>{{if eq .Winner 1}}<span class="pill won">Winner</span>{{else}}<span class="pill quiet">Lost</span>{{end}}</a>
   </header>
-  <p class="tagline">{{.When}} · {{.Length}} · {{.Ending}}</p>
+  <p class="tagline">{{.When}} · <span class="tip" tabindex="0" data-tip="Time from the first hand to the end of the match.">{{.Length}}</span> · {{.Ending}}</p>
+
+  {{range .Key}}<h2>{{.Name}}</h2>{{template "compare" .}}{{end}}
+
+  <details class="more">
+    <summary><span class="tip" tabindex="0" data-tip="The rest of the stats poker trackers keep. Each only counts the hands where its situation came up, so within one match most are based on very few.">Every other tracker stat</span></summary>
+    {{range .More}}<h3>{{.Name}}</h3>{{template "compare" .}}{{end}}
+  </details>
 
   {{if .Hands}}
-  <h2>Chips</h2>
+  <h2><span class="tip" tabindex="0" data-tip="Each player's chips after every hand. The total never changes, so the lines mirror each other around the starting stack.">Chips</span></h2>
   <div class="panel">{{template "plot" .Chart}}</div>
-  {{end}}
 
-  {{range .Groups}}
-  <h2>{{.Name}}</h2>
-  <div class="panel compare">
-    {{range .Rows}}
-    <div class="crow">
-      {{with index .Values 0}}<div class="cval{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}" title="{{.Sample}}">{{.Text}}</div>{{end}}
-      <div class="cmid">
-        <div class="cname">{{.Name}}</div>
-        {{if (index .Values 0).Bar}}<div class="cbars"><div><span style="width:{{(index .Values 0).Width}}%;background:{{index $.Colors 0}}"></span></div><div><span style="width:{{(index .Values 1).Width}}%;background:{{index $.Colors 1}}"></span></div></div>
-        {{else if (index .Values 1).Bar}}<div class="cbars"><div></div><div><span style="width:{{(index .Values 1).Width}}%;background:{{index $.Colors 1}}"></span></div></div>{{end}}
-        <div class="cabout">{{.About}}</div>
-      </div>
-      {{with index .Values 1}}<div class="cval right{{if gt .Sign 0}} up{{else if lt .Sign 0}} down{{end}}" title="{{.Sample}}">{{.Text}}</div>{{end}}
-    </div>
-    {{end}}
-  </div>
-  {{end}}
-
-  {{if .Hands}}
-  <h2>Hands</h2>
+  <h2><span class="tip" tabindex="0" data-tip="Every hand of the match. Open one to see the shared cards and every bet, street by street.">Hands</span></h2>
   {{range .Hands}}
   <details class="panel hand">
     <summary>
       <span class="hnum">Hand {{.Number}}</span>
-      {{range .Seats}}<span class="hseat"><span class="dot" style="background:{{.Color}}"></span><span class="cards">{{range .Cards}}{{template "mini" .}}{{end}}</span><b class="{{if gt .Change.Sign 0}}up{{else if lt .Change.Sign 0}}down{{end}}">{{.Change.Text}}</b></span>{{end}}
-      <span class="hres">{{.Result}}</span>
+      {{range .Seats}}<span class="hseat"><span class="dot" style="background:{{.Color}}"></span><span class="cards tip" tabindex="0" data-tip="{{.Name}}'s two private cards">{{range .Cards}}{{template "mini" .}}{{end}}</span><b class="tip{{if gt .Change.Sign 0}} up{{else if lt .Change.Sign 0}} down{{end}}" tabindex="0" data-tip="Chips {{.Name}} won or lost this hand">{{.Change.Text}}</b></span>{{end}}
+      <span class="hres"><span class="tip" tabindex="0" data-tip="Hand types, best to worst: straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card. Ties are broken by the highest cards.">{{.Result}}</span></span>
     </summary>
     <div class="hbody">
-      <div class="muted small">Blinds {{.Blinds}} · {{.Button}} on the button</div>
-      {{range .Streets}}<div class="street"><span class="sname">{{.Name}}</span><span class="cards">{{range .Board}}{{template "mini" .}}{{end}}</span><span class="acts">{{.Actions}}</span></div>{{end}}
-      {{with .AllIn}}<div class="allin">{{.}}</div>{{end}}
+      <div class="muted small"><span class="tip" tabindex="0" data-tip="The two forced bets this hand: the small blind and the big blind.">Blinds {{.Blinds}}</span> · <span class="tip" tabindex="0" data-tip="The button posts the small blind and acts first before the flop, and last after it.">{{.Button}} on the button</span></div>
+      {{range .Streets}}<div class="street"><span class="sname tip" tabindex="0" data-tip="{{if eq .Name "Preflop"}}The betting before any shared cards are out.{{else if eq .Name "Flop"}}The first three shared cards and the betting after them.{{else if eq .Name "Turn"}}The fourth shared card and the betting after it.{{else}}The fifth and last shared card and the final betting.{{end}}">{{.Name}}</span><span class="cards">{{range .Board}}{{template "mini" .}}{{end}}</span><span class="acts">{{.Actions}}</span></div>{{end}}
+      {{with .AllIn}}<div class="allin tip" tabindex="0" data-tip="Each player's chance of winning at the moment the last chips went in: counted exactly over every way the remaining cards can fall from the flop on, and estimated from 2,000 random boards before it. A tie counts as half a win.">{{.}}</div>{{end}}
     </div>
   </details>
   {{end}}
   {{end}}
 </main>
-</body>
-</html>{{end}}
+{{template "end"}}{{end}}

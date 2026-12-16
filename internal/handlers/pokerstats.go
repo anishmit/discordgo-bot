@@ -9,20 +9,37 @@ import (
 	"github.com/anishmit/discordgo-bot/internal/poker"
 )
 
-// A pokerMetric is one of the stats poker trackers show, with what it means and how to read it off a player's
-// numbers.
+// pokerZ is the normal quantile for a 95% interval.
+const pokerZ = 1.96
+
+// A pokerMetric is one of the stats poker trackers show, explained for someone who knows maths but not poker.
+// Key metrics are the few that matter most to them, and the rest are tucked away.
 type pokerMetric struct {
-	Name, About string
-	value       func(*poker.Stats) pokerValue
+	Name, Title, About string
+	Key                bool
+	value              func(*poker.Stats) pokerValue
 }
 
-// A pokerValue is a stat as shown for one player. Stats that are a share of chances get a bar, and winnings are
-// coloured by Sign.
+// A pokerValue is a stat as shown for one player, and Tip is the working behind it. A share also gets a bar,
+// with its 95% interval running from Low to High, and winnings are coloured by Sign.
 type pokerValue struct {
-	Text, Sample string
-	Share        float64
-	Bar          bool
-	Sign         int
+	Text, Sample, Tip string
+	Share, Low, High  float64
+	Bar               bool
+	Sign              int
+}
+
+func (v pokerValue) Width() string { return pokerWidth(v.Share) }
+func (v pokerValue) From() string  { return pokerWidth(v.Low) }
+func (v pokerValue) Span() string  { return pokerWidth(v.High - v.Low) }
+
+// Interval is the share's 95% interval, written out.
+func (v pokerValue) Interval() string {
+	return fmt.Sprintf("%.0f–%.0f%%", v.Low*100, v.High*100)
+}
+
+func pokerWidth(share float64) string {
+	return strconv.FormatFloat(share*100, 'f', 1, 64)
 }
 
 type pokerGroup struct {
@@ -30,64 +47,110 @@ type pokerGroup struct {
 	Metrics []pokerMetric
 }
 
-// pokerColumns are the stats the leaderboard shows, which are the ones trackers put on their HUDs.
-var pokerColumns = []string{"bb/100", "EV bb/100", "VPIP", "PFR", "3-Bet", "C-Bet", "AF", "WTSD", "W$SD"}
+// pokerColumns are the stats the leaderboard shows.
+var pokerColumns = []string{"bb/100", "EV bb/100", "Luck", "VPIP", "PFR", "AFq", "WTSD", "W$SD"}
 
 // pokerGroups are every stat the site shows, grouped the way trackers group them. Winnings are per 100 hands
 // across many hands, and plain big blinds within one match.
 func pokerGroups(perHundred bool) []pokerGroup {
-	won := func(bb func(*poker.Stats) float64) func(*poker.Stats) pokerValue {
-		return func(s *poker.Stats) pokerValue {
-			if perHundred {
-				return pokerBigBlinds(bb(s)*100/float64(max(s.Hands, 1)), "bb/100")
-			}
-			return pokerBigBlinds(bb(s), "big blinds")
-		}
-	}
 	share := func(ratio func(*poker.Stats) poker.Ratio) func(*poker.Stats) pokerValue {
 		return func(s *poker.Stats) pokerValue { return pokerShare(ratio(s)) }
 	}
-	rate, rateAbout, ev := "bb/100", "Big blinds won per 100 hands, the standard win rate", "EV bb/100"
-	if !perHundred {
-		rate, rateAbout, ev = "Won", "Big blinds won", "All-in EV"
+	won := pokerMetric{"Won", "Big blinds won",
+		"Chips won over the match, with each hand measured in its big blind, the larger of the two forced bets, " +
+			"since the blinds grow as a match goes on.", true,
+		func(s *poker.Stats) pokerValue { return pokerTotal(s.Won, s.WonSquares, s.Hands) }}
+	ev := pokerMetric{"All-in EV", "Luck-adjusted result",
+		"Big blinds won, with every all-in counted at its expected value instead of how the cards fell. Once " +
+			"both players have bet everything there is nothing left to decide, so each such hand counts as the " +
+			"pot times the probability of winning it.", true,
+		func(s *poker.Stats) pokerValue { return pokerTotal(s.AllInWon, s.AllInSquares, s.Hands) }}
+	if perHundred {
+		won = pokerMetric{"bb/100", "Win rate",
+			"Big blinds won per 100 hands: the mean result of a hand, times 100. A big blind is the larger of the " +
+				"two forced bets, and measuring in it makes hands comparable as the blinds grow.", true,
+			func(s *poker.Stats) pokerValue { return pokerRate(s.Won, s.WonSquares, s.Hands) }}
+		ev = pokerMetric{"EV bb/100", "Luck-adjusted win rate",
+			"The win rate with every all-in counted at its expected value instead of how the cards fell. Once " +
+				"both players have bet everything there is nothing left to decide, so each such hand counts as the " +
+				"pot times the probability of winning it.", true,
+			func(s *poker.Stats) pokerValue { return pokerRate(s.AllInWon, s.AllInSquares, s.Hands) }}
 	}
 	return []pokerGroup{
-		{"Winnings", []pokerMetric{
-			{rate, rateAbout, won(func(s *poker.Stats) float64 { return s.Won })},
-			{ev, "Winnings with the luck taken out of all-ins, each counted as your share of the pot by your odds", won(func(s *poker.Stats) float64 { return s.AllInWon })},
-			{"At showdown", "Won in hands that reached showdown", won(func(s *poker.Stats) float64 { return s.ShowdownWon })},
-			{"Without showdown", "Won when someone folded", won(func(s *poker.Stats) float64 { return s.NoShowdownWon })},
+		{"Results", []pokerMetric{
+			won,
+			ev,
+			{"Luck", "Luck in all-ins",
+				"Big blinds won in all-ins minus their expected value. The z-score divides that by its standard " +
+					"deviation, √Σ p(1 − p)·pot², so it lands between −2 and +2 about 95% of the time.", true, pokerLuck},
+			{"At showdown", "Won at showdowns",
+				"The part of the result from hands that ended with the cards revealed.", false,
+				func(s *poker.Stats) pokerValue { return pokerPart(s.ShowdownWon, s.Hands, perHundred) }},
+			{"Without showdown", "Won without a showdown",
+				"The part of the result from hands that ended with a fold.", false,
+				func(s *poker.Stats) pokerValue { return pokerPart(s.NoShowdownWon, s.Hands, perHundred) }},
+		}},
+		{"Style", []pokerMetric{
+			{"VPIP", "Hands played",
+				"Share of hands where they chose to put chips in before the flop, by calling or raising rather than " +
+					"folding or checking. The forced bets don't count.", true, share(func(s *poker.Stats) poker.Ratio { return s.VPIP })},
+			{"PFR", "Raised before the flop",
+				"Share of hands where they raised before the flop, making the other player match the bet, raise " +
+					"again or give up.", true, share(func(s *poker.Stats) poker.Ratio { return s.PFR })},
+			{"AFq", "Aggression",
+				"Share of their decisions after the flop that were bets or raises rather than calls or folds. " +
+					"Checks, which pass without betting, aren't counted.", true, pokerAFq},
+			{"WTSD", "Went to showdown",
+				"Of the hands where they saw the flop, the share that reached a showdown, with nobody folding.", true,
+				share(func(s *poker.Stats) poker.Ratio { return s.WTSD })},
+			{"W$SD", "Won at showdown",
+				"Of the hands that reached a showdown, the share where they won chips. A tie splits the pot and " +
+					"counts as a win.", true, share(func(s *poker.Stats) poker.Ratio { return s.WSD })},
+			{"WWSF", "Won after the flop",
+				"Of the hands where they saw the flop, the share where they won chips, at a showdown or because " +
+					"the other player folded.", false, share(func(s *poker.Stats) poker.Ratio { return s.WWSF })},
+			{"AF", "Aggression factor",
+				"Bets and raises divided by calls, after the flop. A ratio rather than a share: 2.0 means two bets " +
+					"or raises for every call.", false, pokerAF},
 		}},
 		{"Before the flop", []pokerMetric{
-			{"VPIP", "Put chips in by calling or raising", share(func(s *poker.Stats) poker.Ratio { return s.VPIP })},
-			{"PFR", "Raised", share(func(s *poker.Stats) poker.Ratio { return s.PFR })},
-			{"3-Bet", "Re-raised a raise", share(func(s *poker.Stats) poker.Ratio { return s.ThreeBet })},
-			{"Fold to 3-Bet", "Folded after raising and getting re-raised", share(func(s *poker.Stats) poker.Ratio { return s.FoldToThreeBet })},
-			{"4-Bet", "Re-raised a 3-bet", share(func(s *poker.Stats) poker.Ratio { return s.FourBet })},
-			{"Steal", "Raised first in from the button", share(func(s *poker.Stats) poker.Ratio { return s.Steal })},
-			{"Fold to Steal", "Folded the big blind to a raise from the button", share(func(s *poker.Stats) poker.Ratio { return s.FoldToSteal })},
-			{"Limp", "Just called from the button", share(func(s *poker.Stats) poker.Ratio { return s.Limp })},
+			{"3-Bet", "Re-raised",
+				"When the other player raised before the flop, the share of times they raised again. The big blind " +
+					"counts as the first bet, so this raise is the third.", false, share(func(s *poker.Stats) poker.Ratio { return s.ThreeBet })},
+			{"Fold to 3-Bet", "Folded to a re-raise",
+				"When they raised before the flop and got re-raised, the share of times they gave up.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FoldToThreeBet })},
+			{"4-Bet", "Re-raised a re-raise",
+				"When they raised, got re-raised and could raise again, the share of times they did.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FourBet })},
+			{"Steal", "Opened with a raise",
+				"On the button, which posts the small blind and acts first before the flop, the share of hands " +
+					"they started with a raise.", false, share(func(s *poker.Stats) poker.Ratio { return s.Steal })},
+			{"Fold to Steal", "Folded to an opening raise",
+				"In the big blind, the share of times they gave up when the button started with a raise.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.FoldToSteal })},
+			{"Limp", "Just called to start",
+				"On the button, the share of hands they started by only matching the big blind, neither raising " +
+					"nor folding.", false, share(func(s *poker.Stats) poker.Ratio { return s.Limp })},
 		}},
 		{"After the flop", []pokerMetric{
-			{"C-Bet", "Bet the flop after raising before it", share(func(s *poker.Stats) poker.Ratio { return s.CBet })},
-			{"Fold to C-Bet", "Folded to a continuation bet", share(func(s *poker.Stats) poker.Ratio { return s.FoldToCBet })},
-			{"Raise C-Bet", "Raised a continuation bet", share(func(s *poker.Stats) poker.Ratio { return s.RaiseCBet })},
-			{"Donk Bet", "Bet into the preflop raiser before they could continuation bet", share(func(s *poker.Stats) poker.Ratio { return s.DonkBet })},
-			{"Check-Raise", "Checked the flop, then raised a bet", share(func(s *poker.Stats) poker.Ratio { return s.CheckRaise })},
-			{"AF", "Bets and raises for each call", pokerAF},
-			{"AFq", "Share of actions that were bets or raises", func(s *poker.Stats) pokerValue {
-				return pokerShare(poker.Ratio{Did: s.Bets + s.Raises, Could: s.Bets + s.Raises + s.Calls + s.Folds})
-			}},
-			{"WTSD", "Went to showdown after seeing the flop", share(func(s *poker.Stats) poker.Ratio { return s.WTSD })},
-			{"W$SD", "Won at showdown", share(func(s *poker.Stats) poker.Ratio { return s.WSD })},
-			{"WWSF", "Won the pot after seeing the flop", share(func(s *poker.Stats) poker.Ratio { return s.WWSF })},
+			{"C-Bet", "Continuation bet",
+				"When they made the last raise before the flop and could bet first on it, the share of times they " +
+					"bet.", false, share(func(s *poker.Stats) poker.Ratio { return s.CBet })},
+			{"Fold to C-Bet", "Folded to a continuation bet",
+				"When the other player made the last raise before the flop and then bet on it, the share of times " +
+					"they gave up.", false, share(func(s *poker.Stats) poker.Ratio { return s.FoldToCBet })},
+			{"Raise C-Bet", "Raised a continuation bet",
+				"When the other player made a continuation bet and they could raise, the share of times they did.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.RaiseCBet })},
+			{"Donk Bet", "Bet first into the raiser",
+				"When they acted first on the flop against the player who made the last raise before it, the share " +
+					"of times they bet instead of checking.", false, share(func(s *poker.Stats) poker.Ratio { return s.DonkBet })},
+			{"Check-Raise", "Checked, then raised",
+				"When they checked on the flop and the other player bet, the share of times they raised.", false,
+				share(func(s *poker.Stats) poker.Ratio { return s.CheckRaise })},
 		}},
 	}
-}
-
-// Width is how full the value's bar is, as a percentage.
-func (v pokerValue) Width() string {
-	return strconv.FormatFloat(v.Share*100, 'f', 1, 64)
 }
 
 func pokerPick(groups []pokerGroup, names ...string) []pokerMetric {
@@ -102,21 +165,124 @@ func pokerPick(groups []pokerGroup, names ...string) []pokerMetric {
 	return picked
 }
 
+// pokerKey splits the stats into the key ones and the groups of everything else.
+func pokerKey(groups []pokerGroup) ([]pokerMetric, []pokerGroup) {
+	var key []pokerMetric
+	var rest []pokerGroup
+	for _, g := range groups {
+		more := pokerGroup{Name: g.Name}
+		for _, m := range g.Metrics {
+			if m.Key {
+				key = append(key, m)
+			} else {
+				more.Metrics = append(more.Metrics, m)
+			}
+		}
+		if len(more.Metrics) > 0 {
+			rest = append(rest, more)
+		}
+	}
+	return key, rest
+}
+
+// pokerWilson is the 95% Wilson score interval for a share, which stays sensible for small samples and shares
+// near 0 or 1.
+func pokerWilson(did, could int) (float64, float64) {
+	n, p := float64(could), float64(did)/float64(could)
+	z2 := pokerZ * pokerZ
+	center := (p + z2/(2*n)) / (1 + z2/n)
+	half := pokerZ * math.Sqrt(p*(1-p)/n+z2/(4*n*n)) / (1 + z2/n)
+	return max(center-half, 0), min(center+half, 1)
+}
+
 func pokerShare(r poker.Ratio) pokerValue {
 	if r.Could == 0 {
-		return pokerValue{Text: "–", Sample: "hasn't come up"}
+		return pokerValue{Text: "–", Sample: "hasn't come up", Tip: "This situation hasn't come up yet."}
 	}
 	share := float64(r.Did) / float64(r.Could)
-	return pokerValue{Text: fmt.Sprintf("%.0f%%", share*100), Sample: fmt.Sprintf("%d of %d", r.Did, r.Could), Share: share, Bar: true}
+	low, high := pokerWilson(r.Did, r.Could)
+	return pokerValue{
+		Text:   fmt.Sprintf("%.0f%%", share*100),
+		Sample: fmt.Sprintf("%d of %d", r.Did, r.Could),
+		Tip:    fmt.Sprintf("%d ÷ %d = %.1f%%\n95%% interval: %.0f%% to %.0f%% (Wilson)", r.Did, r.Could, share*100, low*100, high*100),
+		Share:  share, Low: low, High: high, Bar: true,
+	}
+}
+
+func pokerAFq(s *poker.Stats) pokerValue {
+	return pokerShare(poker.Ratio{Did: s.Bets + s.Raises, Could: s.Bets + s.Raises + s.Calls + s.Folds})
 }
 
 func pokerAF(s *poker.Stats) pokerValue {
 	aggressive := s.Bets + s.Raises
-	sample := fmt.Sprintf("%d bets and raises, %d calls", aggressive, s.Calls)
-	if s.Calls == 0 {
-		return pokerValue{Text: "–", Sample: sample}
+	v := pokerValue{Text: "–", Sample: fmt.Sprintf("%d bets and raises, %d calls", aggressive, s.Calls),
+		Tip: fmt.Sprintf("%d bets and raises, but no calls to divide by.", aggressive)}
+	if s.Calls > 0 {
+		af := float64(aggressive) / float64(s.Calls)
+		v.Text, v.Tip = strconv.FormatFloat(af, 'f', 1, 64), fmt.Sprintf("%d bets and raises ÷ %d calls = %.2f", aggressive, s.Calls, af)
 	}
-	return pokerValue{Text: strconv.FormatFloat(float64(aggressive)/float64(s.Calls), 'f', 1, 64), Sample: sample}
+	return v
+}
+
+// pokerSpread is the standard deviation of a hand's result, from the sum and the sum of squares.
+func pokerSpread(sum, squares float64, hands int) float64 {
+	n := float64(hands)
+	return math.Sqrt(max(squares-sum*sum/n, 0) / (n - 1))
+}
+
+// pokerRate is a win rate per 100 hands with its 95% interval, from the normal approximation to the mean.
+func pokerRate(sum, squares float64, hands int) pokerValue {
+	if hands == 0 {
+		return pokerValue{Text: "–", Sample: "no hands yet", Tip: "No hands played yet."}
+	}
+	mean := sum / float64(hands)
+	v := pokerBigBlinds(100*mean, "bb/100")
+	v.Tip = fmt.Sprintf("%s bb per hand on average over %d hands = %s bb/100", pokerSigned(mean, 2), hands, pokerSigned(100*mean, 1))
+	if hands < 2 {
+		v.Tip += "\nAn interval needs at least two hands."
+		return v
+	}
+	sd := pokerSpread(sum, squares, hands)
+	half := pokerZ * 100 * sd / math.Sqrt(float64(hands))
+	v.Tip += fmt.Sprintf("\nStandard deviation %.1f bb per hand\n95%% interval: %s to %s bb/100", sd, pokerSigned(100*mean-half, 0), pokerSigned(100*mean+half, 0))
+	return v
+}
+
+// pokerTotal is big blinds won over a match, with the interval for that total.
+func pokerTotal(sum, squares float64, hands int) pokerValue {
+	v := pokerBigBlinds(sum, "big blinds")
+	v.Tip = fmt.Sprintf("%s big blinds over %d hands", pokerSigned(sum, 1), hands)
+	if hands >= 2 {
+		half := pokerZ * pokerSpread(sum, squares, hands) * math.Sqrt(float64(hands))
+		v.Tip += fmt.Sprintf("\nA rerun of these %d hands would land between %s and %s about 95%% of the time", hands, pokerSigned(sum-half, 0), pokerSigned(sum+half, 0))
+	}
+	return v
+}
+
+func pokerPart(sum float64, hands int, perHundred bool) pokerValue {
+	if perHundred {
+		v := pokerBigBlinds(100*sum/float64(max(hands, 1)), "bb/100")
+		v.Tip = fmt.Sprintf("%s big blinds over %d hands", pokerSigned(sum, 1), hands)
+		return v
+	}
+	v := pokerBigBlinds(sum, "big blinds")
+	v.Tip = fmt.Sprintf("%s big blinds over %d hands", pokerSigned(sum, 1), hands)
+	return v
+}
+
+// pokerLuck is how far all-ins paid out from their expected value, and how unusual that is.
+func pokerLuck(s *poker.Stats) pokerValue {
+	if s.AllIns == 0 || s.LuckVariance == 0 {
+		return pokerValue{Text: "0.0", Sample: "no all-ins yet", Tip: "No all-ins whose result was still uncertain."}
+	}
+	luck := s.Won - s.AllInWon
+	sd := math.Sqrt(s.LuckVariance)
+	z := luck / sd
+	v := pokerBigBlinds(luck, "big blinds")
+	v.Sample = fmt.Sprintf("z = %s", pokerSigned(z, 2))
+	v.Tip = fmt.Sprintf("%d all-ins: won %s big blinds more than their expected value\nStandard deviation %.1f, so z = %s\nLuckier than %.0f%% of the ways those all-ins could have gone",
+		s.AllIns, pokerSigned(luck, 1), sd, pokerSigned(z, 2), 50*(1+math.Erf(z/math.Sqrt2)))
+	return v
 }
 
 func pokerBigBlinds(bb float64, unit string) pokerValue {
@@ -129,11 +295,11 @@ func pokerBigBlinds(bb float64, unit string) pokerValue {
 // pokerSigned writes a number with its sign, using a real minus sign so it lines up with the plus.
 func pokerSigned(v float64, decimals int) string {
 	text := strconv.FormatFloat(math.Abs(v), 'f', decimals, 64)
-	switch {
-	case v > 0:
-		return "+" + text
-	case v < 0:
+	if text == strconv.FormatFloat(0, 'f', decimals, 64) {
+		return text
+	}
+	if v < 0 {
 		return "−" + text
 	}
-	return text
+	return "+" + text
 }

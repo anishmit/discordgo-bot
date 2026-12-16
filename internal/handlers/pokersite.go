@@ -315,8 +315,26 @@ type pokerRecord struct {
 	Values       []pokerValue
 }
 
+// Matches is the player's match record, with the working behind their share of wins.
+func (r *pokerRecord) Matches() pokerValue {
+	return pokerMatches(r.Wins, r.Losses)
+}
+
+func pokerMatches(wins, losses int) pokerValue {
+	v := pokerShare(poker.Ratio{Did: wins, Could: wins + losses})
+	v.Text = fmt.Sprintf("%d–%d", wins, losses)
+	v.Tip = fmt.Sprintf("Won %d of %d matches = %.0f%%\n95%% interval: %.0f%% to %.0f%% (Wilson)", wins, wins+losses, v.Share*100, v.Low*100, v.High*100)
+	return v
+}
+
+// pokerSetup is the numbers the primer on how poker works needs.
+type pokerSetup struct {
+	Stack, Small, Big, Every int
+}
+
 type pokerOverview struct {
 	Games, Hands int
+	Setup        pokerSetup
 	Columns      []pokerMetric
 	Players      []*pokerRecord
 	Recent       []pokerGameRow
@@ -347,7 +365,12 @@ func pokerRecords(games []*pokerGame) map[string]*pokerRecord {
 }
 
 func pokerOverviewOf(games []*pokerGame) pokerOverview {
-	view := pokerOverview{Games: len(games), Columns: pokerPick(pokerGroups(true), pokerColumns...)}
+	small, big := poker.Blinds(0)
+	view := pokerOverview{
+		Games:   len(games),
+		Setup:   pokerSetup{poker.StartingStack, small, big, poker.HandsPerLevel},
+		Columns: pokerPick(pokerGroups(true), pokerColumns...),
+	}
 	for _, game := range games {
 		view.Hands += len(game.Hands)
 		view.Recent = append(view.Recent, pokerGameRowOf(game))
@@ -365,8 +388,8 @@ func pokerOverviewOf(games []*pokerGame) pokerOverview {
 }
 
 type pokerTile struct {
-	Name, About string
-	Value       pokerValue
+	pokerMetric
+	Value pokerValue
 }
 
 type pokerTileGroup struct {
@@ -386,20 +409,38 @@ type pokerRival struct {
 }
 
 type pokerProfile struct {
-	Player       pokerPlayer
-	Wins, Losses int
-	Hands        int
-	Chart        pokerPlot
-	Groups       []pokerTileGroup
-	Played       []pokerPlayed
-	Rivals       []pokerRival
+	Player    pokerPlayer
+	Matches   pokerValue
+	Hands     int
+	Chart     pokerPlot
+	Key, More []pokerTileGroup
+	Played    []pokerPlayed
+	Rivals    []pokerRival
+}
+
+// pokerTiles shows each player's stats as tiles, keeping only the key ones or only the rest.
+func pokerTiles(groups []pokerGroup, stats *poker.Stats, key bool) []pokerTileGroup {
+	var tiles []pokerTileGroup
+	for _, g := range groups {
+		group := pokerTileGroup{Name: g.Name}
+		for _, m := range g.Metrics {
+			if m.Key == key {
+				group.Tiles = append(group.Tiles, pokerTile{m, m.value(stats)})
+			}
+		}
+		if len(group.Tiles) > 0 {
+			tiles = append(tiles, group)
+		}
+	}
+	return tiles
 }
 
 // pokerProfileOf is one player's stats over every game they played, and a chart of their winnings hand by hand.
 func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	var profile pokerProfile
 	var stats poker.Stats
-	var won, allIn, showdown, noShowdown []float64
+	var wins, losses int
+	var won, allIn []float64
 	rivals := map[string]*pokerRival{}
 	found := false
 	for _, game := range slices.Backward(games) {
@@ -416,31 +457,25 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 		}
 		rival.Player = opponent
 		if seat == game.Winner {
-			profile.Wins++
+			wins++
 			rival.Wins++
 		} else {
-			profile.Losses++
+			losses++
 			rival.Losses++
 		}
 		profile.Played = append(profile.Played, pokerPlayed{pokerGameRowOf(game), opponent, seat == game.Winner})
 		for n, start := range pokerStarts(game) {
 			stats.Add(game.Hands[n], seat, start)
 			won, allIn = append(won, stats.Won), append(allIn, stats.AllInWon)
-			showdown, noShowdown = append(showdown, stats.ShowdownWon), append(noShowdown, stats.NoShowdownWon)
 		}
 	}
 	if !found {
 		return profile, false
 	}
 	slices.Reverse(profile.Played)
-	profile.Hands = stats.Hands
-	for _, g := range pokerGroups(true) {
-		group := pokerTileGroup{Name: g.Name}
-		for _, m := range g.Metrics {
-			group.Tiles = append(group.Tiles, pokerTile{m.Name, m.About, m.value(&stats)})
-		}
-		profile.Groups = append(profile.Groups, group)
-	}
+	profile.Matches, profile.Hands = pokerMatches(wins, losses), stats.Hands
+	profile.Key = pokerTiles(pokerGroups(true), &stats, true)
+	profile.More = pokerTiles(pokerGroups(true), &stats, false)
 	for _, rival := range rivals {
 		profile.Rivals = append(profile.Rivals, *rival)
 	}
@@ -448,10 +483,8 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 		return cmp.Or(cmp.Compare(b.Wins+b.Losses, a.Wins+a.Losses), strings.Compare(a.Player.Name, b.Player.Name))
 	})
 	series := []pokerSeries{
-		{"Won", "#3ccf7a", false, won},
-		{"All-in EV", "#f0b232", true, allIn},
-		{"At showdown", "#5b8def", false, showdown},
-		{"Without showdown", "#f25f5c", false, noShowdown},
+		{"Won", "Running total of big blinds won", "#3ccf7a", false, won},
+		{"All-in EV", "Running total with every all-in counted at its expected value. The gap between the lines is luck.", "#f0b232", true, allIn},
 	}
 	lo, hi := 0.0, 0.0
 	for _, s := range series {
@@ -465,13 +498,30 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 }
 
 type pokerCompareRow struct {
-	Name, About string
-	Values      [2]pokerValue
+	pokerMetric
+	Values [2]pokerValue
 }
 
 type pokerCompareGroup struct {
 	Name string
 	Rows []pokerCompareRow
+}
+
+// pokerCompare lines both players' stats up, keeping only the key ones or only the rest.
+func pokerCompare(groups []pokerGroup, stats *[2]poker.Stats, key bool) []pokerCompareGroup {
+	var compared []pokerCompareGroup
+	for _, g := range groups {
+		group := pokerCompareGroup{Name: g.Name}
+		for _, m := range g.Metrics {
+			if m.Key == key {
+				group.Rows = append(group.Rows, pokerCompareRow{m, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
+			}
+		}
+		if len(group.Rows) > 0 {
+			compared = append(compared, group)
+		}
+	}
+	return compared
 }
 
 type pokerHandSeat struct {
@@ -504,7 +554,8 @@ type pokerMatch struct {
 	Length  string
 	Ending  string
 	Chart   pokerPlot
-	Groups  []pokerCompareGroup
+	Key     []pokerCompareGroup
+	More    []pokerCompareGroup
 	Hands   []pokerHandRow
 }
 
@@ -518,13 +569,8 @@ func pokerMatchOf(game *pokerGame) pokerMatch {
 		Ending:  pokerEnding(game),
 	}
 	stats := pokerStatsOf(game)
-	for _, g := range pokerGroups(false) {
-		group := pokerCompareGroup{Name: g.Name}
-		for _, m := range g.Metrics {
-			group.Rows = append(group.Rows, pokerCompareRow{m.Name, m.About, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
-		}
-		view.Groups = append(view.Groups, group)
-	}
+	view.Key = pokerCompare(pokerGroups(false), &stats, true)
+	view.More = pokerCompare(pokerGroups(false), &stats, false)
 	starts := pokerStarts(game)
 	for n, h := range game.Hands {
 		view.Hands = append(view.Hands, pokerHandRowOf(game, h, starts[n]))
@@ -533,7 +579,7 @@ func pokerMatchOf(game *pokerGame) pokerMatch {
 		each := float64(starts[0][0])
 		series := make([]pokerSeries, 2)
 		for seat, player := range game.Players {
-			series[seat] = pokerSeries{player.Name, pokerPlayerColor[seat], false, []float64{each}}
+			series[seat] = pokerSeries{player.Name, fmt.Sprintf("%s's chips after each hand", player.Name), pokerPlayerColor[seat], false, []float64{each}}
 			for _, h := range game.Hands {
 				series[seat].Values = append(series[seat].Values, float64(h.Stacks[seat]))
 			}
@@ -609,18 +655,18 @@ func pokerChips(n int) pokerValue {
 }
 
 type pokerSeries struct {
-	Name   string
-	Color  string
-	Dashed bool
-	Values []float64
+	Name, Tip string
+	Color     string
+	Dashed    bool
+	Values    []float64
 }
 
 // pokerPlotLine ends at X and Y, which are percentages of the plot.
 type pokerPlotLine struct {
-	Name, Color string
-	Dashed      bool
-	Points      string
-	X, Y        string
+	Name, Tip, Color string
+	Dashed           bool
+	Points           string
+	X, Y             string
 }
 
 type pokerGuide struct {
@@ -656,7 +702,7 @@ func pokerPlotOf(series []pokerSeries, lo, hi, mark float64) pokerPlot {
 			points[n] = fmt.Sprintf("%.1f,%.1f", x(n), y(v))
 		}
 		end := s.Values[len(s.Values)-1]
-		plot.Lines = append(plot.Lines, pokerPlotLine{s.Name, s.Color, s.Dashed, strings.Join(points, " "), percent(x(len(s.Values) - 1)), percent(y(end))})
+		plot.Lines = append(plot.Lines, pokerPlotLine{s.Name, s.Tip, s.Color, s.Dashed, strings.Join(points, " "), percent(x(len(s.Values) - 1)), percent(y(end))})
 	}
 	label := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
 	if lo < 0 {

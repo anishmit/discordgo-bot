@@ -284,13 +284,13 @@ func TestStats(t *testing.T) {
 	r := func(did, could int) Ratio { return Ratio{did, could} }
 	want := [2]Stats{
 		{
-			Hands: 3, Won: -1, AllInWon: -1, NoShowdownWon: -1,
+			Hands: 3, Won: -1, AllInWon: -1, NoShowdownWon: -1, WonSquares: 67, AllInSquares: 67,
 			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(1, 2), Steal: r(1, 2), FoldToSteal: r(0, 1), Limp: r(1, 2),
 			CBet: r(1, 1), DonkBet: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2),
 			Bets: 2, Folds: 1,
 		},
 		{
-			Hands: 3, Won: 1, AllInWon: 1, NoShowdownWon: 1,
+			Hands: 3, Won: 1, AllInWon: 1, NoShowdownWon: 1, WonSquares: 67, AllInSquares: 67,
 			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(0, 1), FoldToThreeBet: r(1, 1), FourBet: r(0, 1), Steal: r(1, 1), FoldToSteal: r(0, 1), Limp: r(0, 1),
 			FoldToCBet: r(0, 1), RaiseCBet: r(1, 1), DonkBet: r(0, 1), CheckRaise: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2),
 			Raises: 1, Folds: 1,
@@ -322,8 +322,11 @@ func TestAllIn(t *testing.T) {
 		t.Fatalf("all in on the turn, aces should have 42 of 44 rivers: %+v %t", all, ok)
 	}
 	stats := statsOf(g)
-	if luck := stats[0].Won - stats[0].AllInWon; stats[0].Won != 50 || math.Abs(luck-2000*2.0/44/20) > 1e-9 || stats[0].AllInWon != -stats[1].AllInWon {
+	if luck := stats[0].Won - stats[0].AllInWon; stats[0].Won != 50 || math.Abs(luck-2000*2.0/44/20) > 1e-9 || math.Abs(stats[0].AllInWon+stats[1].AllInWon) > 1e-9 {
 		t.Fatalf("aces won 50 big blinds, 4.5 of them luck: %+v", stats[0])
+	}
+	if want := 42.0 / 44 * 2 / 44 * 100 * 100; stats[0].AllIns != 1 || math.Abs(stats[0].LuckVariance-want) > 1e-9 || stats[1].LuckVariance != stats[0].LuckVariance {
+		t.Fatalf("a 100 big blind pot won 42 times in 44 varies by p(1-p)·100²: %+v", stats[0])
 	}
 	if stats[0].Steal != (Ratio{1, 1}) || stats[0].FoldToThreeBet != (Ratio{0, 1}) || stats[0].FourBet != (Ratio{0, 1}) || stats[0].RaiseCBet != (Ratio{1, 1}) ||
 		stats[1].ThreeBet != (Ratio{1, 1}) || stats[1].CBet != (Ratio{1, 1}) || stats[0].WSD != (Ratio{1, 1}) || stats[1].WSD != (Ratio{0, 1}) {

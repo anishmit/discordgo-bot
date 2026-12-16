@@ -239,7 +239,7 @@ func (t *pokerTable) resultView(game *pokerGame) pokerResultView {
 	view := pokerResultView{Winner: t.names[game.Winner], Reason: pokerEnding(game), Names: t.names}
 	stats := pokerStatsOf(game)
 	for _, m := range pokerPick(pokerGroups(false), pokerResultStats...) {
-		view.Rows = append(view.Rows, pokerCompareRow{m.Name, m.About, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
+		view.Rows = append(view.Rows, pokerCompareRow{m, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
 	}
 	if n := len(game.Hands); n > 0 && !game.Conceded {
 		view.Last = t.lastView(game.Hands[n-1])

@@ -22,6 +22,12 @@ type Stats struct {
 	AllInWon float64
 	// ShowdownWon and NoShowdownWon split Won by whether the hand reached showdown.
 	ShowdownWon, NoShowdownWon float64
+	// WonSquares and AllInSquares add up each hand's result squared, for how widely results vary.
+	WonSquares, AllInSquares float64
+	// AllIns counts hands whose chips all went in before the river, and LuckVariance is the variance of their
+	// results around what they were expected to win, taking each as won or lost whole.
+	AllIns       int
+	LuckVariance float64
 
 	VPIP, PFR, ThreeBet, FoldToThreeBet, FourBet, Steal, FoldToSteal, Limp Ratio
 	CBet, FoldToCBet, RaiseCBet, DonkBet, CheckRaise                       Ratio
@@ -36,15 +42,20 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 	big := float64(r.Big)
 	won := float64(r.Stacks[seat]-start[seat]) / big
 	s.Won += won
+	s.WonSquares += won * won
 	if r.Showdown {
 		s.ShowdownWon += won
 	} else {
 		s.NoShowdownWon += won
 	}
 	if all, ok := AllInOf(r); ok {
-		won += (all.Chances[seat]*float64(r.Won[0]+r.Won[1]) - float64(r.Won[seat])) / big
+		pot, chance := float64(r.Won[0]+r.Won[1])/big, all.Chances[seat]
+		won += chance*pot - float64(r.Won[seat])/big
+		s.AllIns++
+		s.LuckVariance += chance * (1 - chance) * pot * pot
 	}
 	s.AllInWon += won
+	s.AllInSquares += won * won
 
 	var (
 		raises    = 1  // bets before the flop, counting the big blind
