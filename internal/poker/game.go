@@ -7,7 +7,7 @@ import (
 
 const (
 	StartingStack = 1000
-	HandsPerLevel = 10
+	HandsPerLevel = 6
 )
 
 var blindLevels = [...][2]int{{10, 20}, {15, 30}, {25, 50}, {50, 100}, {75, 150}, {100, 200}, {150, 300}, {200, 400}, {300, 600}, {400, 800}, {500, 1000}}
@@ -38,11 +38,11 @@ const (
 
 type Move struct {
 	Seat   int
+	Street Street
 	Action Action
 	// Amount is what a call adds, or the total a bet or raise makes the seat's bet.
-	Amount   int
-	AllIn    bool
-	TimedOut bool
+	Amount int
+	AllIn  bool
 }
 
 type Seat struct {
@@ -81,10 +81,11 @@ type Game struct {
 	Last   *Result
 	Winner int
 
-	pot      int
-	minRaise int
-	deck     []Card
-	shuffle  func() []Card
+	pot       int
+	minRaise  int
+	deck      []Card
+	shuffle   func() []Card
+	decisions []decision
 }
 
 func NewGame(button int) *Game {
@@ -107,6 +108,15 @@ func Blinds(level int) (small, big int) {
 
 func (g *Game) Blinds() (small, big int) {
 	return Blinds((g.Hands - 1) / HandsPerLevel)
+}
+
+func (g *Game) BlindsRose() bool {
+	if g.Hands == 1 {
+		return false
+	}
+	_, big := g.Blinds()
+	_, before := Blinds((g.Hands - 2) / HandsPerLevel)
+	return big > before
 }
 
 func (g *Game) Over() bool {
@@ -149,19 +159,8 @@ func (g *Game) Act(seat int, action Action, to int) error {
 	if !legal {
 		return ErrIllegal
 	}
-	g.act(action, to, false)
+	g.act(action, to)
 	return nil
-}
-
-func (g *Game) Timeout() {
-	if g.Over() {
-		return
-	}
-	if g.Options().Call > 0 {
-		g.act(Fold, 0, true)
-	} else {
-		g.act(Check, 0, true)
-	}
 }
 
 func (g *Game) Concede(seat int) {
@@ -170,10 +169,11 @@ func (g *Game) Concede(seat int) {
 	}
 }
 
-func (g *Game) act(action Action, to int, timedOut bool) {
+func (g *Game) act(action Action, to int) {
 	seat := g.ToAct
+	g.record(seat, action)
 	s, o := &g.Seats[seat], &g.Seats[1-seat]
-	m := Move{Seat: seat, Action: action, TimedOut: timedOut}
+	m := Move{Seat: seat, Street: g.Street, Action: action}
 	switch action {
 	case Fold:
 		g.Moves = append(g.Moves, m)

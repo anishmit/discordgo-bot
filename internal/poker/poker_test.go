@@ -1,6 +1,7 @@
 package poker
 
 import (
+	"cmp"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -205,17 +206,63 @@ func TestSplitPot(t *testing.T) {
 	}
 }
 
-func TestTimeout(t *testing.T) {
-	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
-	mustAct(t, g, 0, Call, 0)
-	g.Timeout()
-	if m := g.Last; m != nil || g.Street != Flop || !g.Moves[1].TimedOut || g.Moves[1].Action != Check {
-		t.Fatalf("a timeout with nothing to call should check: %+v", g.Moves)
+func TestScores(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad 7c 2d Kh 8s 3c 5d 9h")
+	mustAct(t, g, 0, Raise, 60)
+	mustAct(t, g, 1, Call, 0)
+	mustAct(t, g, 1, Check, 0)
+	mustAct(t, g, 0, Check, 0)
+	mustAct(t, g, 1, Bet, 100)
+	mustAct(t, g, 0, Fold, 0)
+	// Aces raising was good and folding them was bad. Seven-two calling was bad, but its bluff got a fold.
+	if got := g.Scores(); got != [2]Score{{Good: 1, Total: 2}, {Good: 1, Total: 2}} {
+		t.Fatalf("scores %+v", got)
 	}
-	mustAct(t, g, 1, Bet, 20)
-	g.Timeout()
-	if g.Last == nil || g.Last.Won[1] != 40 || g.Last.Moves[len(g.Last.Moves)-1].Action != Fold {
-		t.Fatalf("a timeout facing a bet should fold: %+v", g.Last)
+}
+
+func TestEquity(t *testing.T) {
+	aces, kings := parseCards(t, "As Ad"), parseCards(t, "Kc Kh")
+	if e := equity([2]Card(aces), [2]Card(kings), nil); e < 0.78 || e > 0.86 {
+		t.Fatalf("aces should beat kings about 82%% of the time before the flop, got %.3f", e)
+	}
+
+	hole, other, board := parseCards(t, "Ah Kh"), parseCards(t, "Qc Qd"), parseCards(t, "2h 7h Jc")
+	var used [52]bool
+	for _, c := range append(append(append([]Card{}, hole...), other...), board...) {
+		used[c] = true
+	}
+	won, deals := 0.0, 0
+	for turn := range Card(52) {
+		for river := turn + 1; river < 52; river++ {
+			if used[turn] || used[river] {
+				continue
+			}
+			full := append(append([]Card{}, board...), turn, river)
+			switch Best(append(append([]Card{}, hole...), full...)).Compare(Best(append(append([]Card{}, other...), full...))) {
+			case 1:
+				won++
+			case 0:
+				won += 0.5
+			}
+			deals++
+		}
+	}
+	if got, want := equity([2]Card(hole), [2]Card(other), board), won/float64(deals); got != want {
+		t.Fatalf("flop equity %.4f, want %.4f", got, want)
+	}
+}
+
+func TestStrengthAgreesWithBest(t *testing.T) {
+	for range 50000 {
+		deck := shuffledDeck()
+		n := 5 + rand.IntN(3)
+		a, b := deck[:n], deck[n:2*n]
+		if got, want := cmp.Compare(strength(a), strength(b)), Best(a).Compare(Best(b)); got != want {
+			t.Fatalf("%v vs %v: strength says %d, Best says %d", a, b, got, want)
+		}
+		if got, want := strength(a)>>20, uint32(Best(a).category); got != want {
+			t.Fatalf("%v: strength category %d, Best category %d", a, got, want)
+		}
 	}
 }
 
@@ -230,6 +277,9 @@ func TestBlindLevels(t *testing.T) {
 		if g.Hands != hand || small != wantSmall || big != 2*wantSmall {
 			t.Fatalf("hand %d: blinds %d/%d", g.Hands, small, big)
 		}
+		if rose := g.BlindsRose(); rose != (hand == HandsPerLevel+1) {
+			t.Fatalf("hand %d: blinds rose is %t", hand, rose)
+		}
 		mustAct(t, g, g.ToAct, Fold, 0)
 	}
 	g.Hands = 1000
@@ -239,7 +289,7 @@ func TestBlindLevels(t *testing.T) {
 }
 
 func TestRandomMatches(t *testing.T) {
-	for range 3000 {
+	for match := range 3000 {
 		g := NewGame(rand.IntN(2))
 		for moves := 0; !g.Over(); moves++ {
 			if moves > 10000 {
@@ -255,8 +305,6 @@ func TestRandomMatches(t *testing.T) {
 			o := g.Options()
 			var err error
 			switch roll := rand.IntN(10); {
-			case roll == 0:
-				g.Timeout()
 			case roll < 3 && o.CanRaise:
 				err = g.Act(g.ToAct, Raise, o.MinRaise+rand.IntN(o.MaxRaise-o.MinRaise+1))
 			case roll < 4 && o.CanRaise:
@@ -274,6 +322,13 @@ func TestRandomMatches(t *testing.T) {
 		}
 		if g.Seats[g.Winner].Stack != 2*StartingStack || g.Seats[1-g.Winner].Stack != 0 {
 			t.Fatalf("the winner should have every chip: %+v", g.Seats)
+		}
+		if match%100 == 0 {
+			for _, score := range g.Scores() {
+				if score.Good < 0 || score.Good > score.Total {
+					t.Fatalf("score %+v", score)
+				}
+			}
 		}
 	}
 }
