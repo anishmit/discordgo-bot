@@ -47,11 +47,8 @@ type pokerGroup struct {
 	Metrics []pokerMetric
 }
 
-// pokerColumns are the stats the leaderboard shows, with the share of good decisions after the first
-// pokerAccuracyColumn of them.
-var pokerColumns = []string{"bb/100", "EV bb/100", "VPIP", "PFR", "AFq", "WTSD", "W$SD"}
-
-const pokerAccuracyColumn = 2
+// pokerColumns are the stats the leaderboard shows.
+var pokerColumns = []string{"bb/100", "All-in adj bb/100", "VPIP", "PFR", "AFq", "WTSD", "W$SD"}
 
 // pokerGroups are every stat the site shows, grouped the way trackers group them. Winnings are per 100 hands
 // across many hands, and plain big blinds within one match.
@@ -64,33 +61,30 @@ func pokerGroups(perHundred bool) []pokerGroup {
 			"since the blinds grow as a match goes on. So the winner of a match can show less than zero, when their " +
 			"big wins came at higher blinds than their losses.", true,
 		func(s *poker.Stats) pokerValue { return pokerTotal(s.Won, s.WonSquares, s.Hands) }}
-	ev := pokerMetric{"All-in EV", "Luck-adjusted result",
-		"Big blinds won, with every all-in counted at its expected value instead of how the cards fell. Once " +
-			"both players have bet everything there is nothing left to decide, so each such hand counts as the " +
-			"pot times the probability of winning it.", true,
+	ev := pokerMetric{"All-in adj", "All-in adjusted winnings",
+		"Big blinds won, with every hand where both players were all in before the river counted at its share of " +
+			"the pot by equity instead of how the remaining cards fell: the pot times the chance of winning it at the " +
+			"moment the last chips went in. Poker trackers call this all-in equity adjusted winnings.", true,
 		func(s *poker.Stats) pokerValue { return pokerTotal(s.AllInWon, s.AllInSquares, s.Hands) }}
 	if perHundred {
 		won = pokerMetric{"bb/100", "Win rate",
 			"Big blinds won per 100 hands: the mean result of a hand, times 100. A big blind is the larger of the " +
 				"two forced bets, and measuring in it makes hands comparable as the blinds grow.", true,
 			func(s *poker.Stats) pokerValue { return pokerRate(s.Won, s.WonSquares, s.Hands) }}
-		ev = pokerMetric{"EV bb/100", "Luck-adjusted win rate",
-			"The win rate with every all-in counted at its expected value instead of how the cards fell. Once " +
-				"both players have bet everything there is nothing left to decide, so each such hand counts as the " +
-				"pot times the probability of winning it.", true,
+		ev = pokerMetric{"All-in adj bb/100", "All-in adjusted win rate",
+			"The win rate with every hand where both players were all in before the river counted at its share of " +
+				"the pot by equity instead of how the remaining cards fell. Poker trackers call this the all-in " +
+				"equity adjusted win rate.", true,
 			func(s *poker.Stats) pokerValue { return pokerRate(s.AllInWon, s.AllInSquares, s.Hands) }}
 	}
 	return []pokerGroup{
 		{"Results", []pokerMetric{
 			won,
 			ev,
-			{"Luck", "Luck in all-ins",
-				"Big blinds won in all-ins minus their expected value. The z-score divides that by its standard " +
-					"deviation, √Σ p(1 − p)·pot², so it lands between −2 and +2 about 95% of the time.", true, pokerLuck},
-			{"At showdown", "Won at showdowns",
+			{"", "Showdown winnings",
 				"The part of the result from hands that ended with the cards revealed.", false,
 				func(s *poker.Stats) pokerValue { return pokerPart(s.ShowdownWon, s.Hands, perHundred) }},
-			{"Without showdown", "Won without a showdown",
+			{"", "Non-showdown winnings",
 				"The part of the result from hands that ended with a fold.", false,
 				func(s *poker.Stats) pokerValue { return pokerPart(s.NoShowdownWon, s.Hands, perHundred) }},
 		}},
@@ -271,21 +265,6 @@ func pokerPart(sum float64, hands int, perHundred bool) pokerValue {
 	}
 	v := pokerBigBlinds(sum, "big blinds")
 	v.Tip = fmt.Sprintf("%s big blinds over %d hands", pokerSigned(sum, 1), hands)
-	return v
-}
-
-// pokerLuck is how far all-ins paid out from their expected value, and how unusual that is.
-func pokerLuck(s *poker.Stats) pokerValue {
-	if s.AllIns == 0 || s.LuckVariance == 0 {
-		return pokerValue{Text: "0.0", Sample: "no all-ins yet", Tip: "No all-ins whose result was still uncertain."}
-	}
-	luck := s.Won - s.AllInWon
-	sd := math.Sqrt(s.LuckVariance)
-	z := luck / sd
-	v := pokerBigBlinds(luck, "big blinds")
-	v.Sample = fmt.Sprintf("z = %s", pokerSigned(z, 2))
-	v.Tip = fmt.Sprintf("%d all-ins: won %s big blinds more than their expected value\nStandard deviation %.1f, so z = %s\nLuckier than %.0f%% of the ways those all-ins could have gone",
-		s.AllIns, pokerSigned(luck, 1), sd, pokerSigned(z, 2), 50*(1+math.Erf(z/math.Sqrt2)))
 	return v
 }
 

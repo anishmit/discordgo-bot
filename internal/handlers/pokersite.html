@@ -37,9 +37,6 @@
   .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
   .pill.won { background: rgba(35,165,90,.18); color: #3ccf7a; } .pill.lost { background: rgba(242,63,67,.16); color: #ff6b6e; }
   .pill.quiet { background: #2b2d31; color: #b5bac1; }
-  .best { background: rgba(35,165,90,.18); color: #3ccf7a; } .good { background: #2b2d31; color: #b5bac1; }
-  .inaccuracy { background: rgba(240,178,50,.12); color: #e8c46a; } .mistake { background: rgba(240,140,50,.16); color: #f59f4a; }
-  .blunder { background: rgba(242,63,67,.16); color: #ff6b6e; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th { text-align: left; font-size: 12px; font-weight: 800; color: #b5bac1; padding: 8px 10px; vertical-align: bottom; }
@@ -312,9 +309,6 @@
     .cbars div { height: 6px; background: #2b2d31; border-radius: 3px; overflow: hidden; display: flex; }
     .cbars div:first-child { justify-content: flex-end; }
     .cbars span { display: block; height: 100%; border-radius: 3px; }
-    .slips { margin-top: 12px; }
-    .slips .where { font-weight: 800; color: #f2f3f5; }
-    .slips .what { color: #b5bac1; }
     .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .toggle { font: inherit; font-size: 13px; font-weight: 800; color: #dbdee1; background: #2b2d31; border: 0; border-radius: 999px; padding: 6px 14px; cursor: pointer; margin-top: 24px; }
     .toggle:hover { background: #35373c; }
@@ -336,7 +330,6 @@
     .mbody { flex: 1; min-width: 0; }
     .mhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
     .holding { color: #949ba4; font-weight: 600; }
-    .grade { margin-left: auto; }
     .math { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin-top: 6px; padding: 8px 12px; border-radius: 10px;
       background: #17181b; border: 1px solid #26282c; font-size: 13.5px; font-variant-numeric: tabular-nums; }
     .math .mk { color: #949ba4; font-weight: 700; }
@@ -345,13 +338,11 @@
     .math .mv b.up { color: #3ccf7a; } .math .mv b.down { color: #ff6b6e; }
     .math .term { display: inline-block; margin-right: 6px; }
     .math .sep { color: #4e5058; margin-right: 6px; }
-    .math .tag { font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 999px; background: #2b2d31; color: #b5bac1; }
     .allin { color: #f0b232; font-weight: 700; }
     @media (max-width: 640px) {
       .compare .crow { grid-template-columns: 62px 1fr 62px; gap: 8px; }
       .cval { font-size: 16px; }
       .hbody { padding-left: 16px; }
-      .grade { margin-left: 0; }
       .math { grid-template-columns: 1fr; gap: 0; }
       .math .mv { margin-bottom: 6px; }
       .math .mv:last-child { margin-bottom: 0; }
@@ -371,22 +362,7 @@
   <div class="panel">{{template "plot" .Chart}}</div>
   {{end}}
 
-  {{range .Key}}
-  {{if eq .Name "Decisions"}}<h2><span class="tip" tabindex="0" data-tip="Every call, fold, bet and raise compared with the other choices its player had, against the other player's actual cards. How it works explains the math.">Decisions</span></h2>{{else}}<h2>{{.Name}}</h2>{{end}}
-  {{template "compare" .}}
-  {{if and (eq .Name "Decisions") $.Slips}}
-  <h3><span class="tip" tabindex="0" data-tip="The judged moves that gave up the most against the best choice. Tap one to see its math.">Costliest moves</span></h3>
-  <div class="panel flush rows slips">
-    {{range $.Slips}}
-    <a class="row" href="#hand-{{.Hand}}">
-      <span class="dot" style="background:{{.Color}}"></span>
-      <div class="grow"><div class="where">Hand {{.Hand}} · {{.Street}}</div><div class="what">{{.Text}} <span class="muted">· best was {{.Best}}</span></div></div>
-      <span class="pill {{.Grade.Class}} tip" tabindex="0" data-tip="{{.Grade.Tip}}">{{.Grade.Name}} {{.Grade.Lost}} · {{printf "%.1f" .Grade.BigBlinds}} bb</span>
-    </a>
-    {{end}}
-  </div>
-  {{end}}
-  {{end}}
+  {{range .Key}}<h2>{{.Name}}</h2>{{template "compare" .}}{{end}}
 
   {{if .Hands}}
   <div class="section-head">
@@ -398,7 +374,6 @@
     <summary>
       <span class="hnum">Hand {{.Number}}</span>
       {{range .Seats}}<span class="hseat"><span class="dot" style="background:{{.Color}}"></span><span class="cards tip" tabindex="0" data-tip="{{.Name}}'s two private cards">{{range .Cards}}{{template "mini" .}}{{end}}</span><b class="tip{{if gt .Change.Sign 0}} up{{else if lt .Change.Sign 0}} down{{end}}" tabindex="0" data-tip="Chips {{.Name}} won or lost this hand">{{.Change.Text}}</b></span>{{end}}
-      {{range .Flags}}<span class="pill {{.Class}}">{{.Label}}</span>{{end}}
       <span class="hres"><span class="tip" tabindex="0" data-tip="Hand types, best to worst: straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card. Ties are broken by the highest cards.">{{.Result}}</span></span>
     </summary>
     <div class="hbody">
@@ -408,8 +383,8 @@
         <div class="shead"><span class="sname tip" tabindex="0" data-tip="{{if eq .Name "Preflop"}}The betting before any shared cards are out.{{else if eq .Name "Flop"}}The first three shared cards and the betting after them.{{else if eq .Name "Turn"}}The fourth shared card and the betting after it.{{else}}The fifth and last shared card and the final betting.{{end}}">{{.Name}}</span><span class="cards">{{range .Board}}{{template "mini" .}}{{end}}</span><span class="muted small tip" tabindex="0" data-tip="Every chip put in before this round of betting, the blinds included.">pot {{.Pot}}</span></div>
         {{range .Moves}}
         <div class="move"><span class="dot" style="background:{{.Color}}"></span><div class="mbody">
-          <div class="mhead"><b>{{.Text}}</b><span class="holding">with {{.Holding}}</span>{{with .Grade}}<span class="pill grade {{.Class}} tip" tabindex="0" data-tip="{{.Tip}}">{{.Name}}{{with .Lost}} {{.}}{{end}}</span>{{end}}</div>
-          {{with .Math}}<div class="math">{{range .}}<span class="mk tip" tabindex="0" data-tip="{{.Tip}}">{{.Name}}</span><span class="mv">{{range $n, $t := .Terms}}{{if $n}}<span class="sep">·</span>{{end}}<span class="term">{{with $t.Work}}{{.}} {{end}}{{if $t.Tip}}<b class="tip {{$t.Class}}" tabindex="0" data-tip="{{$t.Tip}}">{{$t.Answer}}</b>{{else}}<b class="{{$t.Class}}">{{$t.Answer}}</b>{{end}}{{with $t.Note}} {{.}}{{end}}{{with $t.Tag}} <span class="tag">{{.}}</span>{{end}}</span>{{end}}</span>{{end}}</div>{{end}}
+          <div class="mhead"><b>{{.Text}}</b><span class="holding">with {{.Holding}}</span></div>
+          {{with .Math}}<div class="math">{{range .}}<span class="mk tip" tabindex="0" data-tip="{{.Tip}}">{{.Name}}</span><span class="mv">{{range $n, $t := .Terms}}{{if $n}}<span class="sep">·</span>{{end}}<span class="term">{{with $t.Work}}{{.}} {{end}}{{if $t.Tip}}<b class="tip {{$t.Class}}" tabindex="0" data-tip="{{$t.Tip}}">{{$t.Answer}}</b>{{else}}<b class="{{$t.Class}}">{{$t.Answer}}</b>{{end}}{{with $t.Note}} {{.}}{{end}}</span>{{end}}</span>{{end}}</div>{{end}}
         </div></div>
         {{end}}
       </div>
@@ -439,7 +414,6 @@
     .def p { color: #b5bac1; }
     .formula { font-variant-numeric: tabular-nums; font-weight: 700; color: #f2f3f5; background: #17181b; border: 1px solid #26282c; border-radius: 8px; padding: 6px 10px; }
     .example { font-size: 13.5px; color: #949ba4; }
-    .grades { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     dl { display: grid; grid-template-columns: minmax(180px, max-content) 1fr; gap: 10px 18px; }
     dt { font-weight: 800; color: #f2f3f5; }
     dd { color: #b5bac1; }
@@ -449,7 +423,7 @@
     }
   </style>
   <h1>How it works</h1>
-  <p class="muted lead">The rules, the arithmetic behind every move, how moves are graded, and what every stat means.</p>
+  <p class="muted lead">The rules, the arithmetic behind every move, and what every stat means. Everything here is a standard poker measure.</p>
 
   <h2>The game in one minute</h2>
   <div class="panel">
@@ -464,23 +438,15 @@
   </div>
 
   <h2>The math on every move</h2>
-  <p class="muted lead" style="margin:-4px 0 12px">Every number treats the hand as if no more bets go in after the move. That keeps the arithmetic exact; real hands often have more betting, which is what makes poker hard.</p>
+  <p class="muted lead" style="margin:-4px 0 12px">Pot odds, call EV and alpha treat a hand as if no more bets go in after the move. That keeps the arithmetic exact; real hands often have more betting, which is what makes poker hard.</p>
   <div class="defs">
-    <div class="panel def"><h4>Pot odds</h4><div class="formula">call ÷ (pot + call)</div><p>The chance of winning a call needs to break even.</p><p class="example">Calling 50 into a pot of 150: 50 ÷ (150 + 50) = 25%. Win more than 1 time in 4 and the call earns chips on average.</p></div>
-    <div class="panel def"><h4>Win chance</h4><div class="formula">(wins + splits ÷ 2) ÷ deals</div><p>How often the cards win if nobody folds. <b>Against a random hand</b> is what you could know at the time, from 2,000 random deals. <b>Against their actual cards</b> is hindsight: counted exactly over every way the board can finish from the flop on, and from 2,000 random boards before it.</p><p class="example">On the turn, 9 of the 44 river cards win: 9 ÷ 44 = 20.5%. Those winning cards are called outs.</p></div>
-    <div class="panel def"><h4>Call EV</h4><div class="formula">chance × (pot + call) − call</div><p>Chips a call wins on average compared with folding. EV means expected value.</p><p class="example">A 30% chance, calling 50 into 150: 0.30 × 200 − 50 = +10.</p></div>
-    <div class="panel def"><h4>Size</h4><div class="formula">bet ÷ pot</div><p>A bet as a multiple of the pot. For a raise, the part beyond calling over the pot after calling, so 1× is a pot-sized raise.</p><p class="example">Facing a bet of 50 into 150, raising to 200 puts in 150 more than calling, into a pot of 250: 0.6×.</p></div>
-    <div class="panel def"><h4>If called</h4><div class="formula">extra × (2 × chance − 1)</div><p>What betting gains over checking, or raising over calling, when the other player calls. Both put in the same amount, so it only gains by winning more than half the time.</p><p class="example">Betting 100 with a 60% chance: 100 × (2 × 0.60 − 1) = +20.</p></div>
-    <div class="panel def"><h4>Folds needed</h4><div class="formula">loss ÷ (gain + loss)</div><p>How often the other player has to fold for a bet to pay, where the loss is what it costs when called and the gain, pot × (1 − chance), is the part of the pot a fold hands over. With no chance it's the classic bluff formula, bet ÷ (pot + bet).</p><p class="example">Betting 100 into 100 with a 20% chance: loss 100 × (1 − 0.40) = 60, gain 100 × 0.80 = 80, so 60 ÷ (80 + 60) = 43%.</p></div>
+    <div class="panel def"><h4>Pot odds</h4><div class="formula">call ÷ (pot + call)</div><p>The equity a call needs to break even.</p><p class="example">Calling 50 into a pot of 150: 50 ÷ (150 + 50) = 25%. Win more than 1 time in 4 and the call earns chips on average.</p></div>
+    <div class="panel def"><h4>Equity</h4><div class="formula">(wins + splits ÷ 2) ÷ deals</div><p>A hand's share of the pot if nobody folds: its chance of winning, a split counting as half. <b>Against a random hand</b> is what you could know at the time, from 2,000 random deals. <b>Against their actual cards</b> is hindsight: counted exactly over every way the board can finish from the flop on, and from 2,000 random boards before it.</p><p class="example">On the turn, 9 of the 44 river cards win: 9 ÷ 44 = 20.5%.</p></div>
+    <div class="panel def"><h4>Outs</h4><div class="formula">outs ÷ cards left</div><p>For a player who's behind on the flop or turn, the cards the next street can bring that would put them ahead of the other player's actual cards.</p><p class="example">A flush draw on the turn has 9 outs among 44 cards: 9 ÷ 44 = 20.5% to hit on the river.</p></div>
+    <div class="panel def"><h4>Call EV</h4><div class="formula">equity × (pot + call) − call</div><p>The expected value of a call: the chips it wins on average compared with folding.</p><p class="example">With 30% equity, calling 50 into 150: 0.30 × 200 − 50 = +10.</p></div>
+    <div class="panel def"><h4>Size</h4><div class="formula">bet ÷ pot</div><p>A bet as a share of the pot, like a half-pot bet. A raise is measured as a multiple of the bet it raises, or of the big blind before the flop.</p><p class="example">Betting 75 into 150 is 50% of the pot. Raising a bet of 50 to 150 is 3×.</p></div>
+    <div class="panel def"><h4>Folds needed (alpha)</h4><div class="formula">bet ÷ (bet + pot)</div><p>How often a bet with no chance of winning has to make the other player fold to break even: risk ÷ (risk + reward). Its other side, 1 − alpha, is the minimum defense frequency (MDF).</p><p class="example">Bluffing 50 into 100: 50 ÷ (50 + 100) = 33%.</p></div>
     <div class="panel def"><h4>Effective stack</h4><div class="formula">smaller stack ÷ big blind</div><p>The most either player can win or lose in a hand, in big blinds.</p><p class="example">1,000 chips against 600 with blinds of 25/50: 600 ÷ 50 = 12 big blinds.</p></div>
-  </div>
-
-  <h2>How moves are graded</h2>
-  <div class="panel def">
-    <p>Every call, fold, bet and raise is compared with the other choices its player had. Each choice is worth its share of the pot against the other player's <b>actual cards</b>, less the chips it puts in: folding is worth 0, calling is the call EV, and a bet or raise counts the way the other player really answered it, winning the pot if they folded. The best choice is the one worth most, and a move gives up the difference. Judging play by what you'd do if you could see the other cards is Sklansky's <b>fundamental theorem of poker</b>.</p>
-    <p>A call or a fold is compared with the other of the two, and a bet or raise with checking or calling and, facing a bet, folding. Checks aren't graded, and calls aren't compared with raising, since nobody can know how the other player would have answered a bet that wasn't made.</p>
-    <p class="example">Calling 50 into 150 with a 20% chance is worth 0.20 × 200 − 50 = −10, and folding is worth 0, so the call gave up 10 chips: half a big blind at blinds of 10/20.</p>
-    <div class="grades">{{range .Grades}}<span class="pill {{.Class}}">{{.Label}}</span>{{end}}</div>
   </div>
 
   <h2>The stats</h2>

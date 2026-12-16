@@ -134,6 +134,33 @@ func VersusRandom(hole [2]Card, board []Card) Tally {
 	return tally
 }
 
+// Outs counts the cards the next street can bring that would put hole ahead of other, when hole is behind on the
+// flop or the turn, out of every card that can come. It's none of none otherwise.
+func Outs(hole, other [2]Card, board []Card) (outs, unseen int) {
+	if len(board) < 3 || len(board) > 4 {
+		return 0, 0
+	}
+	mine, theirs := slices.Concat(hole[:], board, []Card{0}), slices.Concat(other[:], board, []Card{0})
+	if strength(mine[:len(mine)-1]) >= strength(theirs[:len(theirs)-1]) {
+		return 0, 0
+	}
+	var used [52]bool
+	for _, c := range slices.Concat(hole[:], other[:], board) {
+		used[c] = true
+	}
+	for c := range Card(52) {
+		if used[c] {
+			continue
+		}
+		unseen++
+		mine[len(mine)-1], theirs[len(theirs)-1] = c, c
+		if strength(mine) > strength(theirs) {
+			outs++
+		}
+	}
+	return outs, unseen
+}
+
 func (t *Tally) add(mine, theirs uint32) {
 	t.Deals++
 	switch {

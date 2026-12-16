@@ -169,7 +169,7 @@
     <tr><th></th>{{range $seat, $name := .Names}}<th><span class="dot p{{$seat}}"></span>{{$name}}</th>{{end}}</tr>
     {{range .Rows}}<tr><td>{{.Title}}{{with .Name}} <span class="abbr">{{.}}</span>{{end}}</td>{{range .Values}}<td{{if gt .Sign 0}} class="up"{{else if lt .Sign 0}} class="down"{{end}}>{{.Text}}</td>{{end}}</tr>{{end}}
   </table>
-  <div class="note">Results are in big blinds. Luck-adjusted counts each all-in as the share of the pot its odds were worth. Good decisions and big blinds given up compare every call, fold, bet and raise with the best choice against the other player's actual cards.</div>
+  <div class="note">Results are in big blinds. All-in adjusted counts each hand where both players were all in before the river at its share of the pot by equity.</div>
   {{with .Last}}{{template "last" .}}{{end}}
 </div>
 </body></html>{{end}}

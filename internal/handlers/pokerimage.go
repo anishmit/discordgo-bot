@@ -89,21 +89,15 @@ type pokerResultView struct {
 	Last           *pokerLastView
 }
 
-// pokerResultStats are the stats the end of a match compares, after the results and before the style.
-var pokerResultStats = [2][]string{{"Won", "All-in EV"}, {"VPIP", "PFR", "AFq", "WTSD", "W$SD"}}
+// pokerResultStats are the stats the end of a match compares.
+var pokerResultStats = []string{"Won", "All-in adj", "VPIP", "PFR", "AFq", "WTSD", "W$SD"}
 
-// pokerResultRows compares the players at the end of a match: their results, how their decisions went, and how
-// they played.
+// pokerResultRows compares the players' stats at the end of a match.
 func pokerResultRows(game *pokerGame) []pokerCompareRow {
 	stats := pokerStatsOf(game)
 	var rows []pokerCompareRow
-	for n, names := range pokerResultStats {
-		for _, m := range pokerPick(pokerGroups(false), names...) {
-			rows = append(rows, pokerCompareRow{m, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
-		}
-		if n == 0 {
-			rows = append(rows, pokerDecisionGroup(pokerDecisionsCached(game)).Rows[:2]...)
-		}
+	for _, m := range pokerPick(pokerGroups(false), pokerResultStats...) {
+		rows = append(rows, pokerCompareRow{m, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
 	}
 	return rows
 }

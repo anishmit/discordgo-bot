@@ -522,7 +522,7 @@ func (t *pokerTable) finish() {
 			final.lines[seat] = "**You won the match!**"
 		}
 		if id > 0 && pokerSiteURL() != "" {
-			final.lines[seat] += "\n-# Match stats grades every move and shows the math behind it."
+			final.lines[seat] += "\n-# Match stats shows the math behind every move."
 		}
 	}
 

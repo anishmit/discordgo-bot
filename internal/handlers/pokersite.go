@@ -253,22 +253,15 @@ func pokerGuidePage(w http.ResponseWriter, r *http.Request) {
 	pokerPage(w, "guide", pokerHowItWorksOf())
 }
 
-// pokerHowItWorks is what the page explaining the site needs: how matches are set up, every stat, and how moves
-// are graded.
+// pokerHowItWorks is what the page explaining the site needs: how matches are set up, and every stat.
 type pokerHowItWorks struct {
 	Stack, Small, Big, Every int
 	Groups                   []pokerGroup
-	Grades                   []pokerFlag
 }
 
 func pokerHowItWorksOf() pokerHowItWorks {
 	small, big := poker.Blinds(0)
-	view := pokerHowItWorks{Stack: poker.StartingStack, Small: small, Big: big, Every: poker.HandsPerLevel, Groups: pokerGroups(true)}
-	view.Grades = append(view.Grades, pokerFlag{"Correct: nothing it was compared with was worth more", "best"}, pokerFlag{"Good: under half a big blind", "good"})
-	for _, level := range pokerGrades[1:] {
-		view.Grades = append(view.Grades, pokerFlag{level.Name + ": " + pokerGradeRange(level.Name), level.Class})
-	}
-	return view
+	return pokerHowItWorks{Stack: poker.StartingStack, Small: small, Big: big, Every: poker.HandsPerLevel, Groups: pokerGroups(true)}
 }
 
 func pokerPage(w http.ResponseWriter, name string, data any) {
@@ -338,7 +331,6 @@ type pokerRecord struct {
 	Player       pokerPlayer
 	Wins, Losses int
 	Stats        poker.Stats
-	Decisions    pokerDecisions
 	Values       []pokerValue
 }
 
@@ -380,27 +372,24 @@ func pokerRecords(games []*pokerGame) map[string]*pokerRecord {
 			for n, start := range starts {
 				record.Stats.Add(game.Hands[n], seat, start)
 			}
-			record.Decisions.merge(pokerDecisionsCached(game)[seat])
 		}
 	}
 	return records
 }
 
 func pokerOverviewOf(games []*pokerGame) pokerOverview {
-	stats := pokerPick(pokerGroups(true), pokerColumns...)
 	view := pokerOverview{
 		Games:   len(games),
-		Columns: slices.Insert(slices.Clone(stats), pokerAccuracyColumn, pokerAccuracy),
+		Columns: pokerPick(pokerGroups(true), pokerColumns...),
 	}
 	for _, game := range games {
 		view.Hands += len(game.Hands)
 		view.Recent = append(view.Recent, pokerGameRowOf(game))
 	}
 	for _, record := range pokerRecords(games) {
-		for _, m := range stats {
+		for _, m := range view.Columns {
 			record.Values = append(record.Values, m.value(&record.Stats))
 		}
-		record.Values = slices.Insert(record.Values, pokerAccuracyColumn, pokerAccuracyOf(&record.Decisions))
 		view.Players = append(view.Players, record)
 	}
 	slices.SortFunc(view.Players, func(a, b *pokerRecord) int {
@@ -461,7 +450,6 @@ func pokerTiles(groups []pokerGroup, stats *poker.Stats, key bool) []pokerTileGr
 func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	var profile pokerProfile
 	var stats poker.Stats
-	var decisions pokerDecisions
 	var wins, losses int
 	var won, allIn []float64
 	rivals := map[string]*pokerRival{}
@@ -487,7 +475,6 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 			rival.Losses++
 		}
 		profile.Played = append(profile.Played, pokerPlayed{pokerGameRowOf(game), opponent, seat == game.Winner})
-		decisions.merge(pokerDecisionsCached(game)[seat])
 		for n, start := range pokerStarts(game) {
 			stats.Add(game.Hands[n], seat, start)
 			won, allIn = append(won, stats.Won), append(allIn, stats.AllInWon)
@@ -499,7 +486,6 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	slices.Reverse(profile.Played)
 	profile.Matches, profile.Hands = pokerMatches(wins, losses), stats.Hands
 	profile.Key = pokerTiles(pokerGroups(true), &stats, true)
-	profile.Key = slices.Insert(profile.Key, min(1, len(profile.Key)), pokerDecisionTiles(&decisions, stats.Hands))
 	profile.More = pokerTiles(pokerGroups(true), &stats, false)
 	for _, rival := range rivals {
 		profile.Rivals = append(profile.Rivals, *rival)
@@ -509,7 +495,7 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	})
 	series := []pokerSeries{
 		{"Won", "Running total of big blinds won", "#3ccf7a", false, won},
-		{"All-in EV", "Running total with every all-in counted at its expected value. The gap between the lines is luck.", "#f0b232", true, allIn},
+		{"All-in adjusted", "Running total with every hand where both players were all in before the river counted at its share of the pot by equity, as poker trackers adjust it.", "#f0b232", true, allIn},
 	}
 	lo, hi := 0.0, 0.0
 	for _, s := range series {
@@ -556,25 +542,10 @@ type pokerHandSeat struct {
 	Change      pokerValue
 }
 
-// pokerMoveRow is a move as the hand history shows it: what the player did, what they held, the arithmetic, and
-// its grade.
+// pokerMoveRow is a move as the hand history shows it: what the player did, what they held, and the arithmetic.
 type pokerMoveRow struct {
 	Text, Holding, Color string
 	Math                 []pokerMathRow
-	Grade                *pokerGrade
-}
-
-// pokerSlip is a move that gave up chips, for the list of the costliest.
-type pokerSlip struct {
-	Hand                int
-	Street, Text, Color string
-	Best                string
-	Grade               pokerGrade
-}
-
-// pokerFlag counts a hand's moves with one grade.
-type pokerFlag struct {
-	Label, Class string
 }
 
 // pokerStreetRow is a round of betting, with the pot as it started.
@@ -594,7 +565,6 @@ type pokerHandRow struct {
 	Streets   []pokerStreetRow
 	Result    string
 	AllIn     string
-	Flags     []pokerFlag
 }
 
 type pokerMatch struct {
@@ -607,7 +577,6 @@ type pokerMatch struct {
 	Chart   pokerPlot
 	Key     []pokerCompareGroup
 	More    []pokerCompareGroup
-	Slips   []pokerSlip
 	Hands   []pokerHandRow
 }
 
@@ -623,16 +592,10 @@ func pokerMatchOf(game *pokerGame) pokerMatch {
 	stats := pokerStatsOf(game)
 	view.Key = pokerCompare(pokerGroups(false), &stats, true)
 	view.More = pokerCompare(pokerGroups(false), &stats, false)
-	var decisions [2]pokerDecisions
 	starts := pokerStarts(game)
 	for n, h := range game.Hands {
-		row, slips := pokerHandRowOf(game, h, starts[n], &decisions)
-		view.Hands = append(view.Hands, row)
-		view.Slips = append(view.Slips, slips...)
+		view.Hands = append(view.Hands, pokerHandRowOf(game, h, starts[n]))
 	}
-	view.Key = slices.Insert(view.Key, min(1, len(view.Key)), pokerDecisionGroup(decisions))
-	slices.SortStableFunc(view.Slips, func(a, b pokerSlip) int { return cmp.Compare(b.Grade.BigBlinds, a.Grade.BigBlinds) })
-	view.Slips = view.Slips[:min(len(view.Slips), pokerSlipsShown)]
 	if len(game.Hands) > 0 {
 		each := float64(starts[0][0])
 		series := make([]pokerSeries, 2)
@@ -667,12 +630,8 @@ func pokerActionText(action poker.Action, amount int) string {
 	return fmt.Sprintf("Raise to %d", amount)
 }
 
-// pokerSlipsShown is how many of a match's costliest moves its page lists.
-const pokerSlipsShown = 5
-
-// pokerHandRowOf lays a hand out move by move, adding each judged move to its player's decisions and returning the
-// moves that gave up at least half a big blind.
-func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int, decisions *[2]pokerDecisions) (pokerHandRow, []pokerSlip) {
+// pokerHandRowOf lays a hand out move by move.
+func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int) pokerHandRow {
 	name := func(seat int) string { return game.Players[seat].Name }
 	row := pokerHandRow{
 		Number:    h.Number,
@@ -683,8 +642,6 @@ func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int, decisions *[
 	for seat := range game.Players {
 		row.Seats[seat] = pokerHandSeat{name(seat), pokerPlayerColor[seat], pokerCardViews(h.Cards[seat][:]...), start[seat], pokerChips(h.Stacks[seat] - start[seat])}
 	}
-	var slips []pokerSlip
-	flags := map[string]int{}
 	spots := poker.Spots(h, start)
 	dealt := [...]int{0, 3, 4, 5}
 	for street := poker.Preflop; street <= poker.River && dealt[street] <= len(h.Board); street++ {
@@ -703,30 +660,15 @@ func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int, decisions *[
 			if spot.AllIn {
 				text += " (all in)"
 			}
-			odds := pokerOddsOf(h, spots, k)
-			grade := pokerGradeOf(odds, h.Big, name(1-spot.Seat))
-			decisions[spot.Seat].add(spot.Action, grade)
-			if grade != nil && grade.BigBlinds >= pokerGrades[0].Under {
-				flags[grade.Name]++
-				slips = append(slips, pokerSlip{h.Number, round.Name, text, pokerPlayerColor[spot.Seat], strings.ToLower(pokerActionName(odds.Judgment.Best().Action)), *grade})
-			}
 			round.Moves = append(round.Moves, pokerMoveRow{
 				Text:    text,
 				Holding: poker.Describe(h.Cards[spot.Seat], spot.Board),
 				Color:   pokerPlayerColor[spot.Seat],
-				Math:    pokerMathOf(odds, name(spot.Seat), name(1-spot.Seat)),
-				Grade:   grade,
+				Math:    pokerMathOf(pokerOddsOf(h, spots[k]), name(spot.Seat), name(1-spot.Seat)),
 			})
 		}
 		if len(round.Moves) > 0 || len(round.Board) > 0 {
 			row.Streets = append(row.Streets, round)
-		}
-	}
-	for _, level := range pokerGrades[1:] {
-		if n := flags[level.Name]; n == 1 {
-			row.Flags = append(row.Flags, pokerFlag{"1 " + level.Name, level.Class})
-		} else if n > 1 {
-			row.Flags = append(row.Flags, pokerFlag{fmt.Sprintf("%d %s", n, level.Plural), level.Class})
 		}
 	}
 	row.Result = pokerHandResult(game, h)
@@ -734,7 +676,7 @@ func pokerHandRowOf(game *pokerGame, h *poker.Result, start [2]int, decisions *[
 		row.AllIn = fmt.Sprintf("All in %s: %s %.0f%% · %s %.0f%%", [...]string{"before the flop", "on the flop", "on the turn"}[all.Street],
 			name(0), all.Chances[0]*100, name(1), all.Chances[1]*100)
 	}
-	return row, slips
+	return row
 }
 
 func pokerHandResult(game *pokerGame, h *poker.Result) string {

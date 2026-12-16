@@ -328,9 +328,8 @@ func TestSpots(t *testing.T) {
 			t.Errorf("spot %d: %+v, want %+v", n, s, w)
 		}
 	}
-	if prizes, extras := []int{40, 120, 0, 280}, []int{40, 0, 80, 0}; spots[0].Prize() != prizes[0] || spots[1].Prize() != prizes[1] || spots[3].Prize() != prizes[3] ||
-		spots[0].Extra() != extras[0] || spots[2].Extra() != extras[2] {
-		t.Errorf("prizes %d %d %d, extras %d %d", spots[0].Prize(), spots[1].Prize(), spots[3].Prize(), spots[0].Extra(), spots[2].Extra())
+	if prizes := []int{40, 120, 0, 280}; spots[0].Prize() != prizes[0] || spots[1].Prize() != prizes[1] || spots[3].Prize() != prizes[3] {
+		t.Errorf("prizes %d %d %d", spots[0].Prize(), spots[1].Prize(), spots[3].Prize())
 	}
 
 	short := stackedGame(t, 0, [2]int{15, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
@@ -341,66 +340,6 @@ func TestSpots(t *testing.T) {
 
 	if aces := VersusRandom([2]Card(parseCards(t, "As Ad")), nil).Share(); aces < 0.82 || aces > 0.88 {
 		t.Fatalf("aces should beat a random hand about 85%% of the time, got %.3f", aces)
-	}
-}
-
-func TestJudge(t *testing.T) {
-	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
-	mustAct(t, g, 0, Raise, 60)
-	mustAct(t, g, 1, Call, 0)
-	mustAct(t, g, 1, Bet, 80)
-	mustAct(t, g, 0, Fold, 0)
-	r := g.History[0]
-	spots := Spots(r, [2]int{1000, 1000})
-	aces, kings := Versus(r.Cards[0], r.Cards[1], nil).Share(), Versus(r.Cards[1], r.Cards[0], spots[2].Board).Share()
-	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
-	judge := func(k int, chance float64, want ...Option) Judgment {
-		t.Helper()
-		j, ok := Judge(spots, k, chance)
-		if !ok || len(j.Options) != len(want) {
-			t.Fatalf("move %d: %+v", k, j)
-		}
-		for n, o := range want {
-			if j.Options[n].Action != o.Action || !near(j.Options[n].Worth, o.Worth) {
-				t.Fatalf("move %d option %d: %+v, want %+v", k, n, j.Options[n], o)
-			}
-		}
-		return j
-	}
-
-	raise := judge(0, aces, Option{Raise, aces*40 - 10 + 40*(2*aces-1)}, Option{Call, aces*40 - 10}, Option{Fold, 0})
-	if raise.Best().Action != Raise || raise.Lost() != 0 || raise.Folded {
-		t.Errorf("raising aces into kings that call is best: %+v", raise)
-	}
-	call := judge(1, 1-aces, Option{Call, (1-aces)*120 - 40}, Option{Fold, 0})
-	if call.Best().Action != Fold || !near(call.Lost(), 40-(1-aces)*120) {
-		t.Errorf("calling with kings against aces loses chips: %+v", call)
-	}
-	bet := judge(2, kings, Option{Bet, 120}, Option{Check, kings * 120})
-	if !bet.Folded || bet.Best().Action != Bet || bet.Lost() != 0 {
-		t.Errorf("a bet that makes aces fold wins the whole pot: %+v", bet)
-	}
-	fold := judge(3, 1-kings, Option{Fold, 0}, Option{Call, (1-kings)*280 - 80})
-	if fold.Best().Action != Call || !near(fold.Lost(), (1-kings)*280-80) {
-		t.Errorf("folding aces to a bet gives up their share of the pot: %+v", fold)
-	}
-
-	bluff := stackedGame(t, 0, [2]int{1000, 1000}, "Kc Kd As Ad 2h 7c 9s 3d 4h")
-	mustAct(t, bluff, 0, Call, 0)
-	mustAct(t, bluff, 1, Check, 0)
-	mustAct(t, bluff, 1, Check, 0)
-	mustAct(t, bluff, 0, Bet, 30)
-	mustAct(t, bluff, 1, Call, 0)
-	for range 4 {
-		mustAct(t, bluff, bluff.ToAct, Check, 0)
-	}
-	spots = Spots(bluff.History[0], [2]int{1000, 1000})
-	if _, ok := Judge(spots, 1, 0.5); ok {
-		t.Error("checks aren't judged")
-	}
-	kings = Versus(bluff.History[0].Cards[0], bluff.History[0].Cards[1], spots[3].Board).Share()
-	if j := judge(3, kings, Option{Bet, kings*40 + 30*(2*kings-1)}, Option{Check, kings * 40}); j.Folded || j.Best().Action != Check || !near(j.Lost(), 30*(1-2*kings)) {
-		t.Errorf("a bet behind that gets called loses its size times (1 - 2 × chance): %+v", j)
 	}
 }
 
@@ -425,9 +364,6 @@ func TestAllIn(t *testing.T) {
 	stats := statsOf(g)
 	if luck := stats[0].Won - stats[0].AllInWon; stats[0].Won != 50 || math.Abs(luck-2000*2.0/44/20) > 1e-9 || math.Abs(stats[0].AllInWon+stats[1].AllInWon) > 1e-9 {
 		t.Fatalf("aces won 50 big blinds, 4.5 of them luck: %+v", stats[0])
-	}
-	if want := 42.0 / 44 * 2 / 44 * 100 * 100; stats[0].AllIns != 1 || math.Abs(stats[0].LuckVariance-want) > 1e-9 || stats[1].LuckVariance != stats[0].LuckVariance {
-		t.Fatalf("a 100 big blind pot won 42 times in 44 varies by p(1-p)·100²: %+v", stats[0])
 	}
 	if stats[0].Steal != (Ratio{1, 1}) || stats[0].FoldToThreeBet != (Ratio{0, 1}) || stats[0].FourBet != (Ratio{0, 1}) || stats[0].RaiseCBet != (Ratio{1, 1}) ||
 		stats[1].ThreeBet != (Ratio{1, 1}) || stats[1].CBet != (Ratio{1, 1}) || stats[0].WSD != (Ratio{1, 1}) || stats[1].WSD != (Ratio{0, 1}) {
@@ -470,6 +406,16 @@ func TestEquity(t *testing.T) {
 	}
 	if got, want := Versus([2]Card(kings), [2]Card(aces), parseCards(t, "2h 7c 9s 3d")), (Tally{Wins: 2, Deals: 44}); got != want {
 		t.Fatalf("kings against aces on the turn need one of the two kings left: %+v, want %+v", got, want)
+	}
+	flop, turn := parseCards(t, "2h 7c 9s"), parseCards(t, "2h 7c 9s 3d")
+	if outs, unseen := Outs([2]Card(kings), [2]Card(aces), flop); outs != 2 || unseen != 45 {
+		t.Errorf("kings behind aces on the flop have the two kings left of 45 turn cards: %d of %d", outs, unseen)
+	}
+	if outs, unseen := Outs([2]Card(kings), [2]Card(aces), turn); outs != 2 || unseen != 44 {
+		t.Errorf("and the same two of 44 river cards: %d of %d", outs, unseen)
+	}
+	if outs, unseen := Outs([2]Card(aces), [2]Card(kings), flop); outs != 0 || unseen != 0 {
+		t.Errorf("a hand that's ahead has no outs: %d of %d", outs, unseen)
 	}
 	river := parseCards(t, "2h 7c 9s 3d 4h")
 	if got, want := Versus([2]Card(aces), [2]Card(parseCards(t, "Ac Ah")), river), (Tally{Splits: 1, Deals: 1}); got != want {
