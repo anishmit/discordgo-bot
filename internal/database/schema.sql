@@ -180,7 +180,8 @@ CREATE TABLE public.poker_games (
     winner_id bigint NOT NULL,
     loser_id bigint NOT NULL,
     ended_ms bigint NOT NULL,
-    game jsonb NOT NULL
+    game jsonb NOT NULL,
+    analysis jsonb
 );
 
 

@@ -521,6 +521,12 @@ func (t *pokerTable) finish() {
 		if seat == game.Winner {
 			final.lines[seat] = "**You won the match!**"
 		}
+		if id > 0 && pokerSiteURL() != "" {
+			final.lines[seat] += "\n-# The math behind every move is on the match stats page now, and a coach's review of each move joins it in a few minutes."
+		}
+	}
+	if id > 0 {
+		go pokerReviewMatch(id, game)
 	}
 
 	t.mu.Lock()

@@ -24,13 +24,13 @@ func AllInOf(r *Result) (AllIn, bool) {
 	if !r.Showdown || street == River {
 		return AllIn{}, false
 	}
-	chance := equity(r.Cards[0], r.Cards[1], r.Board[:[...]int{0, 3, 4}[street]])
+	chance := Equity(r.Cards[0], r.Cards[1], r.Board[:[...]int{0, 3, 4}[street]])
 	return AllIn{street, [2]float64{chance, 1 - chance}}, true
 }
 
-// equity is how often hole beats other once the board is dealt out, counting a split as half. From the flop on
+// Equity is how often hole beats other once the board is dealt out, counting a split as half. From the flop on
 // it deals every way the board can finish, and before the flop it samples boards.
-func equity(hole, other [2]Card, board []Card) float64 {
+func Equity(hole, other [2]Card, board []Card) float64 {
 	var used [52]bool
 	for _, c := range slices.Concat(hole[:], other[:], board) {
 		used[c] = true
@@ -90,6 +90,46 @@ func equity(hole, other [2]Card, board []Card) float64 {
 		}
 	}
 	return won / float64(deals)
+}
+
+// Chance is how often hole wins against two random cards once the board is dealt out, counting a split as half.
+// It samples the other cards, seeded by the known ones so the same spot always gets the same answer.
+func Chance(hole [2]Card, board []Card) float64 {
+	var used [52]bool
+	var seed uint64
+	for _, c := range slices.Concat(hole[:], board) {
+		used[c] = true
+		seed = seed*53 + uint64(c) + 1
+	}
+	deck := make([]Card, 0, 52)
+	for c := range Card(52) {
+		if !used[c] {
+			deck = append(deck, c)
+		}
+	}
+	rng := rand.New(rand.NewPCG(seed, seed))
+	mine, theirs := make([]Card, 7), make([]Card, 7)
+	copy(mine, hole[:])
+	copy(mine[2:], board)
+	copy(theirs[2:], board)
+	missing := 5 - len(board)
+	won := 0.0
+	for range equitySamples {
+		for k := range 2 + missing {
+			j := k + rng.IntN(len(deck)-k)
+			deck[k], deck[j] = deck[j], deck[k]
+		}
+		copy(theirs, deck[:2])
+		copy(mine[2+len(board):], deck[2:2+missing])
+		copy(theirs[2+len(board):], deck[2:2+missing])
+		switch a, b := strength(mine), strength(theirs); {
+		case a > b:
+			won++
+		case a == b:
+			won += 0.5
+		}
+	}
+	return won / equitySamples
 }
 
 // strength scores the best five of five to seven cards so a better hand always scores higher, agreeing with

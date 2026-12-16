@@ -303,6 +303,36 @@ func TestStats(t *testing.T) {
 	}
 }
 
+func TestSpots(t *testing.T) {
+	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
+	mustAct(t, g, 0, Raise, 60)
+	mustAct(t, g, 1, Call, 0)
+	mustAct(t, g, 1, Bet, 80)
+	mustAct(t, g, 0, Fold, 0)
+	spots := Spots(g.History[0], [2]int{1000, 1000})
+	want := []struct {
+		pot, toCall  int
+		board        int
+		stacks, bets [2]int
+	}{
+		{30, 10, 0, [2]int{990, 980}, [2]int{10, 20}},
+		{80, 40, 0, [2]int{940, 980}, [2]int{60, 20}},
+		{120, 0, 3, [2]int{940, 940}, [2]int{}},
+		{200, 80, 3, [2]int{940, 860}, [2]int{0, 80}},
+	}
+	if len(spots) != len(want) {
+		t.Fatalf("%d spots", len(spots))
+	}
+	for n, w := range want {
+		if s := spots[n]; s.Pot != w.pot || s.ToCall != w.toCall || len(s.Board) != w.board || s.Stacks != w.stacks || s.Bets != w.bets {
+			t.Errorf("spot %d: %+v, want %+v", n, s, w)
+		}
+	}
+	if aces := Chance([2]Card(parseCards(t, "As Ad")), nil); aces < 0.82 || aces > 0.88 {
+		t.Fatalf("aces should beat a random hand about 85%% of the time, got %.3f", aces)
+	}
+}
+
 func TestAllIn(t *testing.T) {
 	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
 	mustAct(t, g, 0, Raise, 60)
@@ -339,7 +369,7 @@ func TestAllIn(t *testing.T) {
 
 func TestEquity(t *testing.T) {
 	aces, kings := parseCards(t, "As Ad"), parseCards(t, "Kc Kh")
-	if e := equity([2]Card(aces), [2]Card(kings), nil); e < 0.78 || e > 0.86 {
+	if e := Equity([2]Card(aces), [2]Card(kings), nil); e < 0.78 || e > 0.86 {
 		t.Fatalf("aces should beat kings about 82%% of the time before the flop, got %.3f", e)
 	}
 
@@ -364,7 +394,7 @@ func TestEquity(t *testing.T) {
 			deals++
 		}
 	}
-	if got, want := equity([2]Card(hole), [2]Card(other), board), won/float64(deals); got != want {
+	if got, want := Equity([2]Card(hole), [2]Card(other), board), won/float64(deals); got != want {
 		t.Fatalf("flop equity %.4f, want %.4f", got, want)
 	}
 }

@@ -35,6 +35,8 @@
   .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
   .pill.won { background: rgba(35,165,90,.18); color: #3ccf7a; } .pill.lost { background: rgba(242,63,67,.16); color: #ff6b6e; }
   .pill.quiet { background: #2b2d31; color: #b5bac1; }
+  .pill.good { background: rgba(35,165,90,.18); color: #3ccf7a; } .pill.fine { background: #2b2d31; color: #b5bac1; }
+  .pill.mistake { background: rgba(240,178,50,.16); color: #f0b232; } .pill.blunder { background: rgba(242,63,67,.16); color: #ff6b6e; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th { text-align: left; font-size: 12px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; color: #80848e; padding: 8px 10px; white-space: nowrap; }
@@ -307,16 +309,43 @@
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
     .hres { color: #b5bac1; font-weight: 600; flex-basis: 100%; padding-left: 24px; }
     .hbody { padding: 0 16px 16px 40px; display: flex; flex-direction: column; gap: 10px; }
-    .street { display: grid; grid-template-columns: 76px auto 1fr; align-items: center; gap: 10px; }
+    .street { display: flex; flex-direction: column; gap: 8px; }
+    .shead { display: flex; align-items: center; gap: 10px; }
     .street .sname { font-size: 12px; font-weight: 900; letter-spacing: .6px; text-transform: uppercase; color: #80848e; }
-    .street .acts { color: #b5bac1; white-space: normal; }
+    .move { display: flex; gap: 10px; align-items: flex-start; padding-left: 4px; }
+    .move .dot { margin-top: 7px; }
+    .mbody { flex: 1; min-width: 0; }
+    .math { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0 2px; padding: 8px 12px; border-radius: 10px;
+      background: #17181b; border: 1px solid #26282c; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+    .math .mk { color: #949ba4; font-weight: 700; }
+    .math .mv { color: #949ba4; }
+    .math .mv b { color: #f2f3f5; }
+    .math .mv b.up { color: #3ccf7a; } .math .mv b.down { color: #ff6b6e; }
+    .math .term { display: inline-block; margin-right: 6px; }
+    .math .sep { color: #4e5058; margin-right: 6px; }
+    .comment { color: #b5bac1; margin-top: 6px; }
+    .comment .coach-label { color: #949ba4; font-weight: 800; }
+    .better { color: #dbdee1; margin-top: 2px; }
+    .better .tip { color: #8ea1ff; font-weight: 800; }
+    .hsum { color: #dbdee1; font-weight: 600; }
     .allin { color: #f0b232; font-weight: 700; }
+    .story { font-size: 16px; line-height: 1.6; color: #dbdee1; }
+    .coach-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-top: 14px; }
+    .coach-head { display: flex; align-items: center; gap: 8px; font-size: 17px; }
+    .coach p { margin: 10px 0 4px; color: #dbdee1; }
+    .tally { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .list { margin-left: 22px; display: flex; flex-direction: column; gap: 6px; color: #b5bac1; }
+    .list.good li::marker { content: "✓  "; color: #3ccf7a; font-weight: 900; }
+    .list.work li::marker { content: "→  "; color: #f0b232; font-weight: 900; }
     @media (max-width: 640px) {
       .compare .crow { grid-template-columns: 62px 1fr 62px; gap: 8px; }
       .cval { font-size: 16px; }
       .hbody { padding-left: 16px; }
-      .street { grid-template-columns: 62px 1fr; }
-      .street .acts { grid-column: 1 / -1; }
+      .math { grid-template-columns: 1fr; gap: 0; }
+      .math .mv { margin-bottom: 6px; }
+      .math .mv:last-child { margin-bottom: 0; }
+      .math .term { display: block; }
+      .math .sep { display: none; }
     }
   </style>
   <header class="versus">
@@ -325,6 +354,28 @@
     <a class="side" href="/poker/players/{{(index .Players 1).ID}}"><img class="avatar big" src="{{(index .Players 1).Avatar}}" alt=""><span class="side-name name">{{(index .Players 1).Name}}</span>{{if eq .Winner 1}}<span class="pill won">Winner</span>{{else}}<span class="pill quiet">Lost</span>{{end}}</a>
   </header>
   <p class="tagline">{{.When}} · <span class="tip" tabindex="0" data-tip="Time from the first hand to the end of the match.">{{.Length}}</span> · {{.Ending}}</p>
+
+  <h2><span class="tip" tabindex="0" data-tip="Written by Gemini from the hand histories and the exact numbers behind every move. It judges each decision by what the player could see at the time, not by how the cards fell.">Coach's review</span></h2>
+  {{with .Coach}}
+  {{if .Summary}}
+  <div class="panel story">{{.Summary}}</div>
+  <div class="coach-grid">
+    {{range .Players}}
+    <div class="panel coach">
+      <div class="coach-head"><span class="dot" style="background:{{.Color}}"></span><b class="name">{{.Player.Name}}</b></div>
+      <div class="tally">{{range .Tally}}<span class="pill {{.Class}} tip" tabindex="0" data-tip="{{.Tip}}">{{.Label}}</span>{{end}}</div>
+      <p>{{.Summary}}</p>
+      {{with .Strengths}}<h3>Did well</h3><ul class="list good">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+      {{with .Improvements}}<h3>Work on</h3><ul class="list work">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{else if eq .State "failed"}}
+  <div class="panel muted">The coach couldn't review this match.</div>
+  {{else}}
+  <div class="panel muted">The coach is reviewing this match, which takes a few minutes after it ends. Refresh to check.</div>
+  {{end}}
+  {{end}}
 
   {{range .Key}}<h2>{{.Name}}</h2>{{template "compare" .}}{{end}}
 
@@ -339,15 +390,29 @@
 
   <h2><span class="tip" tabindex="0" data-tip="Every hand of the match. Open one to see the shared cards and every bet, street by street.">Hands</span></h2>
   {{range .Hands}}
-  <details class="panel hand">
+  <details class="panel hand"{{if .Slips}} open{{end}}>
     <summary>
       <span class="hnum">Hand {{.Number}}</span>
       {{range .Seats}}<span class="hseat"><span class="dot" style="background:{{.Color}}"></span><span class="cards tip" tabindex="0" data-tip="{{.Name}}'s two private cards">{{range .Cards}}{{template "mini" .}}{{end}}</span><b class="tip{{if gt .Change.Sign 0}} up{{else if lt .Change.Sign 0}} down{{end}}" tabindex="0" data-tip="Chips {{.Name}} won or lost this hand">{{.Change.Text}}</b></span>{{end}}
+      {{range .Slips}}<span class="pill {{.Class}} tip" tabindex="0" data-tip="{{.Tip}}">{{.Label}}</span>{{end}}
       <span class="hres"><span class="tip" tabindex="0" data-tip="Hand types, best to worst: straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card. Ties are broken by the highest cards.">{{.Result}}</span></span>
     </summary>
     <div class="hbody">
+      {{with .Summary}}<div class="hsum">{{.}}</div>{{end}}
       <div class="muted small"><span class="tip" tabindex="0" data-tip="The two forced bets this hand: the small blind and the big blind.">Blinds {{.Blinds}}</span> · <span class="tip" tabindex="0" data-tip="The button posts the small blind and acts first before the flop, and last after it.">{{.Button}} on the button</span></div>
-      {{range .Streets}}<div class="street"><span class="sname tip" tabindex="0" data-tip="{{if eq .Name "Preflop"}}The betting before any shared cards are out.{{else if eq .Name "Flop"}}The first three shared cards and the betting after them.{{else if eq .Name "Turn"}}The fourth shared card and the betting after it.{{else}}The fifth and last shared card and the final betting.{{end}}">{{.Name}}</span><span class="cards">{{range .Board}}{{template "mini" .}}{{end}}</span><span class="acts">{{.Actions}}</span></div>{{end}}
+      {{range .Streets}}
+      <div class="street">
+        <div class="shead"><span class="sname tip" tabindex="0" data-tip="{{if eq .Name "Preflop"}}The betting before any shared cards are out.{{else if eq .Name "Flop"}}The first three shared cards and the betting after them.{{else if eq .Name "Turn"}}The fourth shared card and the betting after it.{{else}}The fifth and last shared card and the final betting.{{end}}">{{.Name}}</span><span class="cards">{{range .Board}}{{template "mini" .}}{{end}}</span></div>
+        {{range .Moves}}
+        <div class="move"><span class="dot" style="background:{{.Color}}"></span><div class="mbody">
+          <div><b>{{.Text}}</b>{{with .Verdict}} <span class="pill {{.Class}} tip" tabindex="0" data-tip="{{.Tip}}">{{.Name}}</span>{{end}}</div>
+          {{with .Math}}<div class="math">{{range .}}<span class="mk tip" tabindex="0" data-tip="{{.Tip}}">{{.Name}}</span><span class="mv">{{range $n, $t := .Terms}}{{if $n}}<span class="sep">·</span>{{end}}<span class="term">{{with $t.Work}}{{.}} {{end}}<b class="{{$t.Class}}">{{$t.Answer}}</b> {{$t.Note}}</span>{{end}}</span>{{end}}</div>{{end}}
+          {{with .Comment}}<div class="comment"><span class="coach-label">Coach:</span> {{.}}</div>{{end}}
+          {{with .Better}}<div class="better"><span class="tip" tabindex="0" data-tip="What the coach would have done instead.">Better:</span> {{.}}</div>{{end}}
+        </div></div>
+        {{end}}
+      </div>
+      {{end}}
       {{with .AllIn}}<div class="allin tip" tabindex="0" data-tip="Each player's chance of winning at the moment the last chips went in: counted exactly over every way the remaining cards can fall from the flop on, and estimated from 2,000 random boards before it. A tie counts as half a win.">{{.}}</div>{{end}}
     </div>
   </details>

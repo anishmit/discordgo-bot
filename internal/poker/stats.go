@@ -164,6 +164,35 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 	}
 }
 
+// A Spot is a move with what the player could see when they made it.
+type Spot struct {
+	Move
+	// Board is the shared cards that were out.
+	Board []Card
+	// Pot is every chip put in so far, ToCall what staying in cost, Stacks the chips each seat had behind, and
+	// Bets what each seat had put in on this street.
+	Pot, ToCall int
+	Stacks      [2]int
+	Bets        [2]int
+}
+
+// Spots replays a hand's moves, given the stacks the seats started it with.
+func Spots(r *Result, start [2]int) []Spot {
+	var spots []Spot
+	shown := [...]int{0, 3, 4, 5}
+	replay(r, start, func(m Move, stack, bet [2]int) {
+		spots = append(spots, Spot{
+			Move:   m,
+			Board:  r.Board[:min(shown[m.Street], len(r.Board))],
+			Pot:    start[0] + start[1] - stack[0] - stack[1],
+			ToCall: max(min(bet[1-m.Seat]-bet[m.Seat], stack[m.Seat]), 0),
+			Stacks: stack,
+			Bets:   bet,
+		})
+	})
+	return spots
+}
+
 // replay walks a hand's moves, showing what each seat had behind and had bet on the street before each one.
 func replay(r *Result, start [2]int, visit func(m Move, stack, bet [2]int)) {
 	stack, bet := start, [2]int{}
