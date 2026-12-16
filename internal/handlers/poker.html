@@ -1,0 +1,182 @@
+{{define "head"}}<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Color+Emoji&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #18191c; font-family: Inter, "Noto Color Emoji", "DejaVu Sans", sans-serif; color: #f2f3f5; }
+  #poker { position: relative; width: 640px; background: radial-gradient(120% 90% at 50% 40%, #2a2c31 0%, #18191c 70%); }
+  b { font-weight: 800; color: #f2f3f5; }
+  .muted { color: #949ba4; }
+
+  .card { width: 58px; height: 80px; border-radius: 8px; background: #fdfdfb; position: relative; box-shadow: 0 4px 10px rgba(0,0,0,.4); flex: none; }
+  .card .rank { position: absolute; left: 7px; top: 3px; font-size: 30px; font-weight: 800; letter-spacing: -1.5px; line-height: 1.1; }
+  .card svg { position: absolute; right: 6px; bottom: 7px; width: 30px; height: 30px; }
+  .card.slot { background: rgba(0,0,0,.12); border: 2px dashed rgba(255,255,255,.16); box-shadow: none; }
+  .card.big { width: 92px; height: 128px; border-radius: 11px; }
+  .card.big .rank { left: 10px; top: 4px; font-size: 46px; letter-spacing: -2px; }
+  .card.big svg { right: 9px; bottom: 10px; width: 46px; height: 46px; }
+  .mini { width: 24px; height: 33px; border-radius: 4px; background: #fdfdfb; position: relative; flex: none; }
+  .mini .rank { position: absolute; left: 3px; top: 0; font-size: 15px; font-weight: 800; letter-spacing: -.8px; }
+  .mini svg { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; }
+  .s { color: #1f2023; } .h { color: #e03131; } .d { color: #1c7ed6; } .c { color: #2b8a3e; }
+
+  .avatar { width: 56px; height: 56px; border-radius: 50%; overflow: hidden; flex: none; background: #5865f2;
+    display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 800; position: relative; }
+  .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .avatar.p1 { background: #eb459e; }
+
+  .stage { position: relative; height: 425px; }
+  .info { position: absolute; left: 18px; top: 14px; font-size: 13px; font-weight: 700; color: #949ba4; }
+  .info .up { margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: #f0b232; color: #1a1b1e; font-size: 11px; font-weight: 900; letter-spacing: .6px; }
+  .rail { position: absolute; left: 28px; top: 74px; width: 584px; height: 288px; border-radius: 144px;
+    background: linear-gradient(180deg, #2b2d31, #101113); box-shadow: 0 18px 40px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.08); }
+  .felt { position: absolute; inset: 11px; border-radius: 134px;
+    background: radial-gradient(ellipse at 50% 42%, #2a9163 0%, #1c7049 45%, #114a31 100%);
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,.07), inset 0 10px 30px rgba(0,0,0,.45); }
+  .pod { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
+    height: 72px; padding: 0 22px 0 8px; border-radius: 36px; min-width: 230px;
+    background: linear-gradient(180deg, #2e3035, #1e1f23); border: 2px solid #3a3c43; box-shadow: 0 8px 20px rgba(0,0,0,.5); }
+  .pod.top { top: 36px; } .pod.bottom { top: 326px; }
+  .pod.turn { border-color: #f0b232; box-shadow: 0 0 0 4px rgba(240,178,50,.22), 0 0 34px rgba(240,178,50,.35), 0 8px 20px rgba(0,0,0,.5); }
+  .who { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .name { font-size: 17px; font-weight: 700; color: #dbdee1; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stack { font-size: 24px; font-weight: 900; letter-spacing: -.4px; }
+  .stack.allin { color: #f0b232; font-size: 20px; letter-spacing: .5px; text-transform: uppercase; }
+  .tag { position: absolute; left: 50%; transform: translateX(-50%); padding: 4px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 900; letter-spacing: .8px; text-transform: uppercase; white-space: nowrap; color: #fff; }
+  .pod.top .tag { top: -14px; } .pod.bottom .tag { bottom: -14px; }
+  .tag.turn { background: #f0b232; color: #1a1b1e; }
+  .tag.raise { background: #e8590c; } .tag.call { background: #2f9e44; } .tag.check { background: #4c6ef5; }
+  .bet { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 7px;
+    font-size: 17px; font-weight: 800; padding: 3px 11px 3px 4px; border-radius: 999px; background: rgba(0,0,0,.32); }
+  .bet.top { top: 126px; } .bet.bottom { top: 300px; }
+  .chip { width: 20px; height: 20px; border-radius: 50%; background: #e03131; border: 3px dashed #fff; box-shadow: 0 1px 2px rgba(0,0,0,.6); }
+  .bet.bottom .chip { background: #1c7ed6; }
+  .dealer { position: absolute; left: 452px; width: 28px; height: 28px; border-radius: 50%; background: #f8f9fa; color: #1a1b1e;
+    font-size: 14px; font-weight: 900; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 5px rgba(0,0,0,.55), inset 0 -2px 0 rgba(0,0,0,.15); }
+  .dealer.top { top: 118px; } .dealer.bottom { top: 290px; }
+  .center { position: absolute; left: 0; right: 0; top: 168px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .pot { font-size: 14px; font-weight: 800; letter-spacing: 1.5px; color: rgba(255,255,255,.75); text-transform: uppercase;
+    background: rgba(0,0,0,.3); padding: 5px 16px; border-radius: 999px; }
+  .pot b { font-size: 20px; letter-spacing: 0; margin-left: 6px; color: #fff; }
+  .board { display: flex; gap: 8px; }
+
+  .last { margin: 0 16px 14px; padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,.28);
+    display: flex; flex-direction: column; gap: 8px; font-size: 15px; font-weight: 600; color: #b5bac1; }
+  .last .label { font-size: 11px; font-weight: 900; letter-spacing: 1.2px; color: #80848e; text-transform: uppercase; margin-right: 8px; }
+  .row { display: flex; align-items: center; gap: 5px; }
+  .row .who { flex-direction: row; align-items: center; gap: 5px; font-size: 14px; font-weight: 700; color: #dbdee1; margin-right: 12px; }
+  .row .who:last-child { margin-right: 0; }
+
+  #poker.hand { width: 470px; padding: 18px 20px; display: flex; align-items: center; gap: 20px; }
+  .hand .cards { display: flex; gap: 10px; }
+  .hand .label { font-size: 12px; font-weight: 900; letter-spacing: 1.3px; color: #80848e; text-transform: uppercase; }
+  .hand .what { font-size: 24px; font-weight: 800; line-height: 1.2; margin-top: 6px; }
+
+  #poker.result { padding: 24px 22px 18px; }
+  .result .title { display: flex; align-items: center; gap: 14px; }
+  .result .title svg { width: 44px; height: 44px; color: #f0b232; flex: none; }
+  .result h1 { font-size: 30px; font-weight: 900; letter-spacing: -.5px; }
+  .result .reason { font-size: 15px; font-weight: 600; color: #949ba4; margin-top: 2px; }
+  .scores { display: flex; gap: 14px; margin: 20px 0 14px; }
+  .score { flex: 1; display: flex; align-items: center; gap: 16px; padding: 16px; border-radius: 16px; background: #232428; border: 2px solid #2f3136; }
+  .score.won { border-color: rgba(240,178,50,.6); }
+  .ring { position: relative; width: 84px; height: 84px; flex: none; }
+  .ring svg { width: 84px; height: 84px; transform: rotate(-90deg); }
+  .ring .value { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 900; }
+  .score .name { font-size: 18px; max-width: 170px; }
+  .score .detail { font-size: 14px; font-weight: 600; color: #949ba4; margin-top: 3px; }
+  .result .note { font-size: 13px; font-weight: 600; color: #80848e; }
+  .result .last { margin: 14px 0 0; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="h" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.6z"/></symbol>
+  <symbol id="d" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5 20.5 12 12 22.5 3.5 12z"/></symbol>
+  <symbol id="s" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.8C9.3 5.6 3.2 8.7 3.2 13.6a4.6 4.6 0 0 0 7.5 3.6c-.3 2-1.1 3.6-2.4 5h7.4c-1.3-1.4-2.1-3-2.4-5a4.6 4.6 0 0 0 7.5-3.6c0-4.9-6.1-8-8.8-11.8z"/></symbol>
+  <symbol id="c" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a4.6 4.6 0 0 0-4.3 6.2 4.6 4.6 0 1 0 2.9 8.3c-.3 2.2-1 3.9-2.3 5.5h7.4c-1.3-1.6-2-3.3-2.3-5.5a4.6 4.6 0 1 0 2.9-8.3A4.6 4.6 0 0 0 12 2z"/></symbol>
+  <symbol id="trophy" viewBox="0 0 24 24"><path fill="currentColor" d="M7 2h10v2h4v3a5 5 0 0 1-4.6 5A5 5 0 0 1 13 15.9V19h3v3H8v-3h3v-3.1A5 5 0 0 1 7.6 12 5 5 0 0 1 3 7V4h4zm0 4H5v1a3 3 0 0 0 2 2.8zm10 0v3.8A3 3 0 0 0 19 7V6z"/></symbol>
+</svg>
+{{end}}
+
+{{define "card"}}<div class="card {{.Suit}}"><span class="rank">{{.Rank}}</span><svg><use href="#{{.Suit}}"/></svg></div>{{end}}
+{{define "bigcard"}}<div class="card big {{.Suit}}"><span class="rank">{{.Rank}}</span><svg><use href="#{{.Suit}}"/></svg></div>{{end}}
+{{define "mini"}}<div class="mini {{.Suit}}"><span class="rank">{{.Rank}}</span><svg><use href="#{{.Suit}}"/></svg></div>{{end}}
+{{define "avatar"}}<div class="avatar p{{.Seat}}">{{.Initial}}{{with .Avatar}}<img src="{{.}}" onerror="this.remove()">{{end}}</div>{{end}}
+
+{{define "last"}}<div class="last">
+  <div class="row"><span class="label">Last hand</span>
+    {{if .Folder}}<span><b>{{.Folder}}</b> folded, <b>{{.Winner}}</b> won <b>{{.Won}}</b></span>
+    {{else if .Split}}<span>Split pot of <b>{{.Won}}</b>, both with {{.With}}</span>
+    {{else}}<span><b>{{.Winner}}</b> won <b>{{.Won}}</b> with {{.With}}</span>{{end}}
+  </div>
+  {{if not .Folder}}<div class="row">
+    {{range .Players}}<span class="who">{{.Name}} {{range .Cards}}{{template "mini" .}}{{end}}</span>{{end}}
+    <span class="who muted">Board {{range .Board}}{{template "mini" .}}{{end}}</span>
+  </div>{{end}}
+</div>{{end}}
+
+{{define "table"}}{{template "head"}}
+<div id="poker">
+  <div class="stage">
+    <div class="info">Hand <b>{{.Hand}}</b> &nbsp;·&nbsp; Blinds <b>{{.Small}}/{{.Big}}</b>{{if .BlindsUp}}<span class="up">Up</span>{{end}}</div>
+    <div class="rail"><div class="felt"></div></div>
+    {{range .Seats}}
+      {{if .Bet}}<div class="bet {{.Side}}"><span class="chip"></span>{{.Bet}}</div>{{end}}
+      {{if .Dealer}}<div class="dealer {{.Side}}">D</div>{{end}}
+    {{end}}
+    <div class="center">
+      <div class="pot">Pot <b>{{.Pot}}</b></div>
+      <div class="board">{{range .Board}}{{template "card" .}}{{end}}{{range .Slots}}<div class="card slot"></div>{{end}}</div>
+    </div>
+    {{range .Seats}}
+    <div class="pod {{.Side}}{{if .Turn}} turn{{end}}">
+      {{template "avatar" .}}
+      <div class="who"><div class="name">{{.Name}}</div>{{if .AllIn}}<div class="stack allin">All in</div>{{else}}<div class="stack">{{.Stack}}</div>{{end}}</div>
+      {{if .Turn}}<div class="tag turn">To act</div>{{else if .Tag}}<div class="tag {{.TagClass}}">{{.Tag}}</div>{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{with .Last}}{{template "last" .}}{{end}}
+</div>
+</body></html>{{end}}
+
+{{define "hand"}}{{template "head"}}
+<div id="poker" class="hand">
+  <div class="cards">{{range .Cards}}{{template "bigcard" .}}{{end}}</div>
+  <div>
+    <div class="label">Your hand · hand {{.Hand}}</div>
+    <div class="what">{{.What}}</div>
+  </div>
+</div>
+</body></html>{{end}}
+
+{{define "result"}}{{template "head"}}
+<div id="poker" class="result">
+  <div class="title">
+    <svg><use href="#trophy"/></svg>
+    <div><h1>{{.Winner}} wins</h1><div class="reason">{{.Reason}}</div></div>
+  </div>
+  <div class="scores">
+    {{range .Scores}}
+    <div class="score{{if .Won}} won{{end}}">
+      <div class="ring">
+        <svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="36" fill="none" stroke="#2f3136" stroke-width="8"/>
+        {{if .Total}}<circle cx="42" cy="42" r="36" fill="none" stroke="{{.Color}}" stroke-width="8" stroke-linecap="round" stroke-dasharray="{{.Dash}} 1000"/>{{end}}</svg>
+        <div class="value">{{if .Total}}{{.Score}}{{else}}–{{end}}</div>
+      </div>
+      <div class="who">
+        <div class="name">{{.Name}}</div>
+        <div class="detail">{{if .Total}}{{.Good}} of {{.Total}} good decisions{{else}}No decisions to score{{end}}</div>
+      </div>
+    </div>
+    {{end}}
+  </div>
+  <div class="note">Every call, fold, bet and raise, checked against what the other player really had</div>
+  {{with .Last}}{{template "last" .}}{{end}}
+</div>
+</body></html>{{end}}

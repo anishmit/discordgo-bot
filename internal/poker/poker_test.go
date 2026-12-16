@@ -76,6 +76,23 @@ func TestBest(t *testing.T) {
 	}
 }
 
+func TestDescribe(t *testing.T) {
+	tests := []struct{ hole, board, want string }{
+		{"As Kd", "", "ace-king offsuit"},
+		{"7h Ah", "", "ace-seven suited"},
+		{"9c 9d", "", "a pair of nines"},
+		{"As Kd", "Ah 7c 2d", "a pair of aces"},
+	}
+	for _, test := range tests {
+		if got := Describe([2]Card(parseCards(t, test.hole)), parseCards(t, test.board)); got != test.want {
+			t.Errorf("Describe(%s, %s) = %q, want %q", test.hole, test.board, got, test.want)
+		}
+	}
+	if rank, suit := parseCards(t, "Th")[0].Face(); rank != "10" || suit != "h" {
+		t.Errorf("Face() = %q, %q", rank, suit)
+	}
+}
+
 func TestCompare(t *testing.T) {
 	tests := []struct {
 		a, b   string

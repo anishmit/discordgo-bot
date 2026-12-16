@@ -37,6 +37,30 @@ func (c Card) String() string {
 	return rankSymbols[c.rank()] + suitSymbols[c.suit()]
 }
 
+// Face is the rank as printed on the card, like "10", and the suit's letter: s, h, d or c.
+func (c Card) Face() (rank, suit string) {
+	return rankSymbols[c.rank()], string("shdc"[c.suit()])
+}
+
+// Describe names what hole makes with the board, or before the flop what the two cards are, like "ace-king suited".
+func Describe(hole [2]Card, board []Card) string {
+	if len(board) > 0 {
+		return Best(append(hole[:], board...)).String()
+	}
+	high, low := hole[0], hole[1]
+	if high.rank() < low.rank() {
+		high, low = low, high
+	}
+	if high.rank() == low.rank() {
+		return "a pair of " + rankPlurals[high.rank()]
+	}
+	text := rankNames[high.rank()] + "-" + rankNames[low.rank()]
+	if high.suit() == low.suit() {
+		return text + " suited"
+	}
+	return text + " offsuit"
+}
+
 func shuffledDeck() []Card {
 	deck := make([]Card, 52)
 	for i, n := range rand.Perm(len(deck)) {
