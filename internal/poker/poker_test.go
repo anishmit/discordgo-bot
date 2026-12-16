@@ -223,22 +223,18 @@ func TestBlindLevels(t *testing.T) {
 	g := stackedGame(t, 0, [2]int{1000, 1000})
 	for hand := 1; hand <= HandsPerLevel+1; hand++ {
 		small, big := g.Blinds()
-		left, _ := g.HandsLeftInLevel()
-		wantSmall, wantLeft := 10, HandsPerLevel-hand+1
+		wantSmall := 10
 		if hand > HandsPerLevel {
-			wantSmall, wantLeft = 15, HandsPerLevel
+			wantSmall = 15
 		}
-		if g.Hands != hand || small != wantSmall || big != 2*wantSmall || left != wantLeft {
-			t.Fatalf("hand %d: blinds %d/%d with %d left", g.Hands, small, big, left)
+		if g.Hands != hand || small != wantSmall || big != 2*wantSmall {
+			t.Fatalf("hand %d: blinds %d/%d", g.Hands, small, big)
 		}
 		mustAct(t, g, g.ToAct, Fold, 0)
 	}
 	g.Hands = 1000
 	if small, big := g.Blinds(); small != 500 || big != 1000 {
 		t.Fatalf("blinds should stop rising at 500/1000, got %d/%d", small, big)
-	}
-	if _, ok := g.HandsLeftInLevel(); ok {
-		t.Fatal("the last level shouldn't count down")
 	}
 }
 

@@ -38,7 +38,6 @@ const (
 
 type Move struct {
 	Seat   int
-	Street Street
 	Action Action
 	// Amount is what a call adds, or the total a bet or raise makes the seat's bet.
 	Amount   int
@@ -54,7 +53,6 @@ type Seat struct {
 }
 
 type Result struct {
-	Number   int
 	Board    []Card
 	Cards    [2][2]Card
 	Moves    []Move
@@ -109,13 +107,6 @@ func Blinds(level int) (small, big int) {
 
 func (g *Game) Blinds() (small, big int) {
 	return Blinds((g.Hands - 1) / HandsPerLevel)
-}
-
-func (g *Game) HandsLeftInLevel() (int, bool) {
-	if (g.Hands-1)/HandsPerLevel >= len(blindLevels)-1 {
-		return 0, false
-	}
-	return HandsPerLevel - (g.Hands-1)%HandsPerLevel, true
 }
 
 func (g *Game) Over() bool {
@@ -182,7 +173,7 @@ func (g *Game) Concede(seat int) {
 func (g *Game) act(action Action, to int, timedOut bool) {
 	seat := g.ToAct
 	s, o := &g.Seats[seat], &g.Seats[1-seat]
-	m := Move{Seat: seat, Street: g.Street, Action: action, TimedOut: timedOut}
+	m := Move{Seat: seat, Action: action, TimedOut: timedOut}
 	switch action {
 	case Fold:
 		g.Moves = append(g.Moves, m)
@@ -285,10 +276,9 @@ func (g *Game) showdown() {
 
 func (g *Game) result() *Result {
 	return &Result{
-		Number: g.Hands,
-		Board:  g.Board,
-		Cards:  [2][2]Card{g.Seats[0].Cards, g.Seats[1].Cards},
-		Moves:  g.Moves,
+		Board: g.Board,
+		Cards: [2][2]Card{g.Seats[0].Cards, g.Seats[1].Cards},
+		Moves: g.Moves,
 	}
 }
 
