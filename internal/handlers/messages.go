@@ -20,8 +20,8 @@ const (
 	channelMessagesLimit = 100
 )
 
-// channelMessage is the part of a fetched message the bot reads. discordgo fails to decode a whole page
-// of messages when one has a component type it doesn't know yet, so the components are left out.
+// discordgo fails to decode a whole page of messages when one has a component type it doesn't know
+// yet, so the components are left out.
 type channelMessage struct {
 	ID      string          `json:"id"`
 	Content string          `json:"content"`

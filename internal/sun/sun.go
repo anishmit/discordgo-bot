@@ -52,7 +52,7 @@ const (
 	deltaT = 69.0 / 86400
 )
 
-// Next returns the first event after t. Solar noon happens every day, so there always is one.
+// Solar noon happens every day, so Next always finds an event.
 func Next(t time.Time, lat, lon float64) Event {
 	noon := transit(julianDay(t), lon)
 	for {
@@ -91,7 +91,6 @@ func event(kind Kind, jd, lat, lon float64) Event {
 	}
 }
 
-// transit returns when the sun crosses the meridian nearest the Julian day jd.
 func transit(jd, lon float64) float64 {
 	for range 3 {
 		jd -= at(jd).hourAngle(lon) / 360
@@ -130,7 +129,6 @@ type position struct {
 	rightAscension, declination, siderealTime, distance float64
 }
 
-// at returns the sun's apparent position, and Greenwich's sidereal time, at the Julian day jd.
 func at(jd float64) position {
 	tau := (jd + deltaT - j2000) / 365250
 	t := tau * 10

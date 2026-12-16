@@ -1215,7 +1215,6 @@ func defaultUserSettings() userSettings {
 }
 
 func (us *userSettings) normalize() {
-	// Nano Banana 3 replaced 2.1, so settings saved with 2.1 keep making images.
 	if us.Model == interactions.ModelGeminiNanoBanana21 {
 		us.Model = interactions.ModelGeminiNanoBanana3
 	}

@@ -72,7 +72,6 @@ type messageLog struct {
 	UserID     int64
 	Timestamp  int64
 	OldContent string
-	// NewContent is nil when the message was deleted.
 	NewContent *string
 }
 
@@ -92,7 +91,6 @@ func logsReadyHandler(s *discordgo.Session, r *discordgo.Ready) {
 	}
 }
 
-// Only messages people send in servers are logged, so bots (including this one streaming its replies) and system messages are left out.
 func isLoggedMessage(m *discordgo.Message) bool {
 	return m.GuildID != "" && m.Author != nil && !m.Author.Bot && m.WebhookID == "" &&
 		(m.Type == discordgo.MessageTypeDefault || m.Type == discordgo.MessageTypeReply)
@@ -107,8 +105,6 @@ func logsMessageCreateHandler(s *discordgo.Session, m *discordgo.MessageCreate) 
 	}
 }
 
-// Updates that leave the content alone, like removing an attachment or loading a link preview, aren't logged.
-// Messages sent before the bot started tracking are saved on their first edit, so later edits and deletions get logged.
 func logsMessageUpdateHandler(s *discordgo.Session, m *discordgo.MessageUpdate) {
 	if !isLoggedMessage(m.Message) {
 		return
@@ -232,7 +228,6 @@ func logsPageID(page int, last int64) string {
 	return fmt.Sprintf("%s:%d:%d", logsPagePrefix, page, last)
 }
 
-// logsPages splits the entries, newest first, into pages that each hold as many entries as one message can.
 // Each entry gets its own text display, so markdown left open in one message's content can't spill into the next entry.
 func logsPages(guildID, channelID string, entries []messageLog) [][]string {
 	textLimit := logsMaxText - textLength(logsHeading) - logsFooterLength
@@ -252,7 +247,6 @@ func logsPages(guildID, channelID string, entries []messageLog) [][]string {
 	return pages
 }
 
-// text renders the entry in at most limit characters, cutting the content short when it's too long.
 func (e messageLog) text(guildID, channelID string, limit int) string {
 	if e.NewContent == nil {
 		head := fmt.Sprintf("**Deleted** · <@%d> · <t:%d:R>\n", e.UserID, e.Timestamp/1000)
@@ -279,7 +273,6 @@ func (e messageLog) text(guildID, channelID string, limit int) string {
 	return head + logQuote(e.OldContent, oldLimit) + middle + logQuote(*e.NewContent, newLimit)
 }
 
-// logQuote formats content as a block quote of at most limit characters, ending it with an ellipsis if it had to be cut.
 func logQuote(content string, limit int) string {
 	if content == "" {
 		return logsNoText

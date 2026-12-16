@@ -66,8 +66,7 @@ type sunLocation struct {
 }
 
 var (
-	sunLocationMu sync.Mutex
-	// These coordinates are in downtown Bellevue, where the times match timeanddate.com's to the minute.
+	sunLocationMu      sync.Mutex
 	currentSunLocation = sunLocation{"Bellevue, Washington, United States", 47.6173, -122.1940, loadLocation("America/Los_Angeles")}
 
 	sunStatusOnce sync.Once
@@ -138,8 +137,8 @@ func refreshSunStatus() {
 	}
 }
 
-// runSunStatus shows the next sun event as the bot's status, moving on as each one happens. It sets the
-// status at most once per sunStatusGap, so changing the location over and over can't flood the gateway.
+// runSunStatus sets the status at most once per sunStatusGap, so changing the location over and over
+// can't flood the gateway.
 func runSunStatus(s *discordgo.Session) {
 	var wake <-chan time.Time
 	for {
@@ -267,8 +266,6 @@ func placeQuery(data discordgo.ApplicationCommandInteractionData) string {
 	return ""
 }
 
-// findPlace looks up a place picked from the autocomplete list by its ID, or else searches for the text
-// and takes the best match. It returns nil if nothing matches.
 func findPlace(ctx context.Context, query string) (*place, error) {
 	if id, ok := strings.CutPrefix(query, placeChoicePrefix); ok {
 		var p place
