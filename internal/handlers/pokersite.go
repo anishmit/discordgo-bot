@@ -496,9 +496,9 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	})
 	series := []pokerSeries{
 		{"Won", "Running total of big blinds won", "#3ccf7a", false, won},
-		{"All-in adjusted", "Running total with every hand where both players were all in before the river counted at its share of the pot by equity, as poker trackers adjust it.", "#f0b232", true, allIn},
-		{"Showdown", "Running total from hands that ended with the cards shown, the line trackers draw in blue.", "#4f8ff7", false, showdown},
-		{"Non-showdown", "Running total from hands that ended with a fold, the line trackers draw in red.", "#ef5a5a", false, folds},
+		{"With all-ins at their odds", "Running total with every hand where both players were all in before the last card counted as the pot times the chance of winning it.", "#f0b232", true, allIn},
+		{"When cards were shown", "Running total from hands that ended with both players showing their cards, the line poker trackers draw in blue.", "#4f8ff7", false, showdown},
+		{"When someone folded", "Running total from hands that ended with a player giving up, the line poker trackers draw in red.", "#ef5a5a", false, folds},
 	}
 	lo, hi := 0.0, 0.0
 	for _, s := range series {

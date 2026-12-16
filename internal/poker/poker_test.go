@@ -287,16 +287,14 @@ func TestStats(t *testing.T) {
 			Hands: 3, Won: -1, AllInWon: -1, NoShowdownWon: -1, WonSquares: 67, AllInSquares: 67,
 			ButtonHands: 2, BlindHands: 1, ButtonWon: -4, BlindWon: 3, ButtonSquares: 58, BlindSquares: 9,
 			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(1, 2), Steal: r(1, 2), FoldToSteal: r(0, 1), CallSteal: r(1, 1), Limp: r(1, 2),
-			LimpFold: r(0, 1), LimpCall: r(0, 1), LimpRaise: r(1, 1),
-			CBet: r(1, 1), DonkBet: r(1, 1), FoldToCheckRaise: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2), FlopAggression: r(2, 3),
+			CBet: r(1, 1), WTSD: r(0, 2),
 			Bets: 2, Folds: 1,
 		},
 		{
 			Hands: 3, Won: 1, AllInWon: 1, NoShowdownWon: 1, WonSquares: 67, AllInSquares: 67,
 			ButtonHands: 1, BlindHands: 2, ButtonWon: -3, BlindWon: 4, ButtonSquares: 9, BlindSquares: 58,
-			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(0, 1), FoldToThreeBet: r(1, 1), FourBet: r(0, 1), Steal: r(1, 1), FoldToSteal: r(0, 1), CallSteal: r(1, 1), Limp: r(0, 1),
-			RaiseLimp:  r(1, 1),
-			FoldToCBet: r(0, 1), RaiseCBet: r(1, 1), DonkBet: r(0, 1), FoldToDonk: r(1, 1), RaiseDonk: r(0, 1), CheckRaise: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2), FlopAggression: r(1, 2),
+			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(0, 1), FoldToThreeBet: r(1, 1), Steal: r(1, 1), FoldToSteal: r(0, 1), CallSteal: r(1, 1), Limp: r(0, 1),
+			FoldToCBet: r(0, 1), CheckRaise: r(1, 1), WTSD: r(0, 2),
 			Raises: 1, Folds: 1,
 		},
 	}
@@ -344,43 +342,6 @@ func TestSpots(t *testing.T) {
 
 	if aces := VersusRandom([2]Card(parseCards(t, "As Ad")), nil).Share(); aces < 0.82 || aces > 0.88 {
 		t.Fatalf("aces should beat a random hand about 85%% of the time, got %.3f", aces)
-	}
-}
-
-func TestBarrels(t *testing.T) {
-	g := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h", "Qs Qd Jc Jd 2h 7c 9s 3d 4h")
-	// Hand 1: the button opens and bets every street; the big blind calls the flop and turn, then folds.
-	mustAct(t, g, 0, Raise, 60)
-	mustAct(t, g, 1, Call, 0)
-	for street, bet := range []int{60, 120, 240} {
-		mustAct(t, g, 1, Check, 0)
-		mustAct(t, g, 0, Bet, bet)
-		mustAct(t, g, 1, [...]Action{Call, Call, Fold}[street], 0)
-	}
-	// Hand 2: the new button opens, the big blind 3-bets, the button 4-bets and the big blind folds.
-	mustAct(t, g, 1, Raise, 60)
-	mustAct(t, g, 0, Raise, 180)
-	mustAct(t, g, 1, Raise, 500)
-	mustAct(t, g, 0, Fold, 0)
-	stats := statsOf(g)
-	if s := stats[0]; s.CBet != (Ratio{1, 1}) || s.TurnCBet != (Ratio{1, 1}) || s.RiverCBet != (Ratio{1, 1}) || s.FoldToFourBet != (Ratio{1, 1}) {
-		t.Errorf("the button barrelled every street and folded to a 4-bet: %+v", s)
-	}
-	if s := stats[1]; s.FoldToCBet != (Ratio{0, 1}) || s.FoldToTurnCBet != (Ratio{0, 1}) || s.FoldToRiverCBet != (Ratio{1, 1}) || s.FourBet != (Ratio{1, 1}) || s.FoldToFourBet != (Ratio{}) {
-		t.Errorf("the big blind called two barrels, folded to the third and 4-bet: %+v", s)
-	}
-
-	checked := stackedGame(t, 0, [2]int{1000, 1000}, "As Ad Kc Kd 2h 7c 9s 3d 4h")
-	mustAct(t, checked, 0, Raise, 60)
-	mustAct(t, checked, 1, Call, 0)
-	mustAct(t, checked, 1, Check, 0)
-	mustAct(t, checked, 0, Bet, 60)
-	mustAct(t, checked, 1, Call, 0)
-	for range 4 {
-		mustAct(t, checked, checked.ToAct, Check, 0)
-	}
-	if s := statsOf(checked)[0]; s.TurnCBet != (Ratio{0, 1}) || s.RiverCBet != (Ratio{}) {
-		t.Errorf("checking the turn after a called c-bet passes up a turn c-bet, and leaves none to make on the river: %+v", s)
 	}
 }
 
@@ -435,20 +396,11 @@ func TestMoreStats(t *testing.T) {
 		name      string
 		got, want Ratio
 	}{
-		{"big blind calls an open", one.CallSteal, r(2, 2)},
-		{"big blind folds to an open", zero.FoldToSteal, r(0, 2)},
-		{"big blind raises a limp", zero.RaiseLimp, r(1, 1)},
-		{"button folds a limp to a raise", one.LimpFold, r(1, 1)},
-		{"button calls a limp's raise", zero.LimpCall, r(1, 1)},
-		{"probe bet", one.ProbeBet, r(1, 1)},
-		{"probe bet passed up", zero.ProbeBet, r(0, 1)},
-		{"raise a donk bet", zero.RaiseDonk, r(1, 1)},
-		{"fold to a donk bet", zero.FoldToDonk, r(0, 1)},
-		{"fold to a check-raise", one.FoldToCheckRaise, r(1, 1)},
-		{"float", zero.Float, r(1, 1)},
-		{"delayed c-bet", one.DelayedCBet, r(1, 1)},
-		{"flop aggression", zero.FlopAggression, r(2, 3)},
-		{"turn aggression", zero.TurnAggression, r(1, 3)},
+		{"big blind calls a raise", one.CallSteal, r(2, 2)},
+		{"big blind faces a raise twice and calls both", zero.CallSteal, r(2, 2)},
+		{"big blind never folds to a raise", zero.FoldToSteal, r(0, 2)},
+		{"button raises first", zero.Steal, r(2, 3)},
+		{"button calls first", zero.Limp, r(1, 3)},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, c.got, c.want)
@@ -516,7 +468,7 @@ func TestAllIn(t *testing.T) {
 	if luck := stats[0].Won - stats[0].AllInWon; stats[0].Won != 50 || math.Abs(luck-2000*2.0/44/20) > 1e-9 || math.Abs(stats[0].AllInWon+stats[1].AllInWon) > 1e-9 {
 		t.Fatalf("aces won 50 big blinds, 4.5 of them luck: %+v", stats[0])
 	}
-	if stats[0].Steal != (Ratio{1, 1}) || stats[0].FoldToThreeBet != (Ratio{0, 1}) || stats[0].FourBet != (Ratio{0, 1}) || stats[0].RaiseCBet != (Ratio{1, 1}) ||
+	if stats[0].Steal != (Ratio{1, 1}) || stats[0].FoldToThreeBet != (Ratio{0, 1}) ||
 		stats[1].ThreeBet != (Ratio{1, 1}) || stats[1].CBet != (Ratio{1, 1}) || stats[0].WSD != (Ratio{1, 1}) || stats[1].WSD != (Ratio{0, 1}) {
 		t.Fatalf("stats\n%+v\n%+v", stats[0], stats[1])
 	}
@@ -651,7 +603,7 @@ func TestRandomMatches(t *testing.T) {
 				t.Fatalf("winnings should cancel out: %+v %+v", stats[0], stats[1])
 			}
 			for _, s := range stats {
-				for _, r := range []Ratio{s.VPIP, s.PFR, s.ThreeBet, s.FoldToThreeBet, s.FourBet, s.Steal, s.FoldToSteal, s.Limp, s.CBet, s.FoldToCBet, s.RaiseCBet, s.DonkBet, s.CheckRaise, s.WTSD, s.WSD, s.WWSF} {
+				for _, r := range []Ratio{s.VPIP, s.PFR, s.Steal, s.Limp, s.FoldToSteal, s.CallSteal, s.ThreeBet, s.FoldToThreeBet, s.CBet, s.FoldToCBet, s.CheckRaise, s.WTSD, s.WSD, s.NashShove, s.NashCall} {
 					if r.Did < 0 || r.Did > r.Could {
 						t.Fatalf("a stat happened more often than it could have: %+v", s)
 					}

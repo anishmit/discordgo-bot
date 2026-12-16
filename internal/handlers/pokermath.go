@@ -67,7 +67,7 @@ func pokerSignClass(v float64) string {
 // pokerPushFoldRow compares a short-stacked move before the flop with the heads-up push/fold Nash chart.
 func pokerPushFoldRow(odds pokerOdds) pokerMathRow {
 	c := odds.Chart
-	row := pokerMathRow{Name: "Push/fold", Tip: fmt.Sprintf("The heads-up push/fold Nash equilibrium at an effective stack of %.1f big blinds: the button only shoves or folds and the big blind only calls or folds, each with the hands that leave the other nothing better to do. Gains are in big blinds, against the hands the chart plays on the other side.", c.Stack)}
+	row := pokerMathRow{Name: "Nash chart", Tip: fmt.Sprintf("The heads-up push/fold Nash equilibrium at an effective stack of %.1f big blinds: the button only goes all in or folds and the big blind only calls or folds, each with the hands that leave the other nothing better to do. Gains are in big blinds, against the hands the chart plays on the other side.", c.Stack)}
 	play, range_, gain, verb := "fold", c.ShoveRange, c.ShoveGain, "shoves"
 	made := odds.Action == poker.Fold || odds.Action == poker.Raise && odds.Amount == odds.Effective
 	matched := c.Shove == (odds.Action != poker.Fold)
@@ -137,7 +137,7 @@ func pokerMathOf(odds pokerOdds, me, other string) []pokerMathRow {
 	tallies := [2]poker.Tally{odds.Random, odds.Real}
 	chances := [2]float64{pokerChance(odds.Random), pokerChance(odds.Real)}
 	against := [2]string{"vs a random hand", "vs " + other + "'s cards"}
-	equity := pokerMathRow{Name: "Equity", Tip: fmt.Sprintf("%s's share of the pot if both players stay in to the end: the chance of winning, a split counting as half. Against a random hand is what %s could work out at the time. Against %s's actual cards is hindsight, since they were hidden. Tap a number to see how it was counted.", me, me, other)}
+	equity := pokerMathRow{Name: "Win chance", Tip: fmt.Sprintf("How often %s's cards win if both players stay in to the end, a split counting as half: their share of the pot, which poker players call equity. Against a random hand is what %s could work out at the time. Against %s's actual cards is hindsight, since they were hidden. Tap a number to see how it was counted.", me, me, other)}
 	for n, t := range tallies {
 		equity.Terms = append(equity.Terms, pokerMathTerm{Answer: fmt.Sprintf("%.0f%%", 100*chances[n]), Note: against[n], Tip: pokerCounted(t, me, len(odds.Board), n == 0)})
 	}
@@ -145,17 +145,17 @@ func pokerMathOf(odds pokerOdds, me, other string) []pokerMathRow {
 	var rows []pokerMathRow
 	if call > 0 {
 		work := fmt.Sprintf("%d ÷ (%d + %d) =", call, pot, call)
-		tip := "What calling costs as a share of the pot it plays for: call ÷ (pot + call). Calling wins chips on average when the equity is higher, if no more bets go in."
+		tip := "What calling costs as a share of the pot it plays for: call ÷ (pot + call). Calling wins chips on average when the win chance is higher, if no more bets go in."
 		if short := pot + call - prize; short > 0 {
 			work = fmt.Sprintf("%d ÷ (%d + %d − %d) =", call, pot, call, short)
 			tip += fmt.Sprintf(" %d chips of the bet are more than %s has, so they go back and aren't played for.", short, me)
 		}
-		rows = append(rows, pokerMathRow{"Pot odds", tip, []pokerMathTerm{{Work: work, Answer: fmt.Sprintf("%.1f%%", 100*float64(call)/float64(prize)), Note: "equity needed to call"}}})
+		rows = append(rows, pokerMathRow{"Pot odds", tip, []pokerMathTerm{{Work: work, Answer: fmt.Sprintf("%.1f%%", 100*float64(call)/float64(prize)), Note: "win chance needed to call"}}})
 	}
 	rows = append(rows, equity)
 	if odds.Unseen > 0 {
 		next := [...]string{3: "turn", 4: "river"}[len(odds.Board)]
-		rows = append(rows, pokerMathRow{"Outs", fmt.Sprintf("The cards the %s can be that would put %s ahead of %s's actual cards, out of every card left. Hindsight, like the equity against those cards.", next, me, other), []pokerMathTerm{
+		rows = append(rows, pokerMathRow{"Outs", fmt.Sprintf("The cards the %s can be that would put %s ahead of %s's actual cards, out of every card left. Hindsight, like the win chance against those cards.", next, me, other), []pokerMathTerm{
 			{Answer: fmt.Sprint(odds.Outs), Note: fmt.Sprintf("of %d %s cards put %s ahead", odds.Unseen, next, me)},
 			{Work: fmt.Sprintf("%d ÷ %d =", odds.Outs, odds.Unseen), Answer: fmt.Sprintf("%.1f%%", 100*float64(odds.Outs)/float64(odds.Unseen))},
 		}})
@@ -165,9 +165,9 @@ func pokerMathOf(odds pokerOdds, me, other string) []pokerMathRow {
 	}
 	switch odds.Action {
 	case poker.Call, poker.Fold:
-		ev := pokerMathRow{Name: "Call EV", Tip: "The expected value of the call: chips it wins on average compared with folding, if no more bets go in. Equity × (pot + call) − call."}
+		ev := pokerMathRow{Name: "Call EV", Tip: "The expected value of the call: chips it wins on average compared with folding, if no more bets go in. Win chance × (pot + call) − call."}
 		if odds.Action == poker.Fold {
-			ev.Tip = "The expected value calling would have had: chips it would have won on average compared with folding, if no more bets went in. Equity × (pot + call) − call."
+			ev.Tip = "The expected value calling would have had: chips it would have won on average compared with folding, if no more bets went in. Win chance × (pot + call) − call."
 		}
 		for n, chance := range chances {
 			value := math.Round(chance*float64(prize) - float64(call))
@@ -185,7 +185,7 @@ func pokerMathOf(odds pokerOdds, me, other string) []pokerMathRow {
 			rows = append(rows, implied)
 		}
 	case poker.Bet, poker.Raise:
-		size := pokerMathRow{"Size", "The bet as a share of the pot before it.", []pokerMathTerm{{
+		size := pokerMathRow{"Bet size", "The bet as a share of the pot before it.", []pokerMathTerm{{
 			Work: fmt.Sprintf("%d ÷ %d =", odds.Amount, pot), Answer: fmt.Sprintf("%.0f%%", 100*float64(odds.Amount)/float64(pot)), Note: "of the pot",
 		}}}
 		if faced := odds.Bets[1-odds.Seat]; odds.Action == poker.Raise && faced > 0 {
@@ -193,14 +193,13 @@ func pokerMathOf(odds pokerOdds, me, other string) []pokerMathRow {
 			if odds.Street == poker.Preflop && faced == odds.Big {
 				what = "the big blind"
 			}
-			size = pokerMathRow{"Size", fmt.Sprintf("What the raise makes the total bet, as a multiple of %s it raises.", what), []pokerMathTerm{{
+			size = pokerMathRow{"Bet size", fmt.Sprintf("What the raise makes the total bet, as a multiple of %s it raises.", what), []pokerMathTerm{{
 				Work: fmt.Sprintf("%d ÷ %d =", odds.Amount, faced), Answer: fmt.Sprintf("%.1f×", float64(odds.Amount)/float64(faced)), Note: what,
 			}}}
 		}
 		risk := odds.Amount - odds.Bets[odds.Seat]
-		alpha := pokerMathRow{"Folds needed", "Alpha: how often a bet with no chance of winning has to make the other player fold to break even, risk ÷ (risk + reward), where the risk is what the bet puts in and the reward is the pot. Its other side is the minimum defense frequency (MDF), pot ÷ (pot + risk): how often the other player has to continue so that bluffing any two cards can't profit.", []pokerMathTerm{
-			{Work: fmt.Sprintf("%d ÷ (%d + %d) =", risk, risk, pot), Answer: fmt.Sprintf("%.0f%%", 100*float64(risk)/float64(risk+pot)), Note: "for a bluff to break even (alpha)"},
-			{Work: fmt.Sprintf("%d ÷ (%d + %d) =", pot, pot, risk), Answer: fmt.Sprintf("%.0f%%", 100*float64(pot)/float64(risk+pot)), Note: "defense needed (MDF)"},
+		alpha := pokerMathRow{"Folds needed", "How often a bet with no chance of winning has to make the other player fold to break even: risk ÷ (risk + reward), where the risk is what the bet puts in and the reward is the pot. Poker players call this alpha, and 1 − alpha the minimum defense frequency.", []pokerMathTerm{
+			{Work: fmt.Sprintf("%d ÷ (%d + %d) =", risk, risk, pot), Answer: fmt.Sprintf("%.0f%%", 100*float64(risk)/float64(risk+pot)), Note: "for a bluff to break even"},
 		}}
 		rows = append(rows, size, alpha)
 	}
