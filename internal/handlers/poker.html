@@ -1,3 +1,21 @@
+{{define "suits"}}<svg width="0" height="0" style="position:absolute">
+  <symbol id="h" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.6z"/></symbol>
+  <symbol id="d" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5 20.5 12 12 22.5 3.5 12z"/></symbol>
+  <symbol id="s" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.8C9.3 5.6 3.2 8.7 3.2 13.6a4.6 4.6 0 0 0 7.5 3.6c-.3 2-1.1 3.6-2.4 5h7.4c-1.3-1.4-2.1-3-2.4-5a4.6 4.6 0 0 0 7.5-3.6c0-4.9-6.1-8-8.8-11.8z"/></symbol>
+  <symbol id="c" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a4.6 4.6 0 0 0-4.3 6.2 4.6 4.6 0 1 0 2.9 8.3c-.3 2.2-1 3.9-2.3 5.5h7.4c-1.3-1.6-2-3.3-2.3-5.5a4.6 4.6 0 1 0 2.9-8.3A4.6 4.6 0 0 0 12 2z"/></symbol>
+  <symbol id="trophy" viewBox="0 0 24 24"><path fill="currentColor" d="M7 2h10v2h4v3a5 5 0 0 1-4.6 5A5 5 0 0 1 13 15.9V19h3v3H8v-3h3v-3.1A5 5 0 0 1 7.6 12 5 5 0 0 1 3 7V4h4zm0 4H5v1a3 3 0 0 0 2 2.8zm10 0v3.8A3 3 0 0 0 19 7V6z"/></symbol>
+</svg>{{end}}
+
+{{define "cardcss"}}
+  .card { width: 58px; height: 80px; border-radius: 8px; background: #fdfdfb; position: relative; box-shadow: 0 4px 10px rgba(0,0,0,.4); flex: none; }
+  .card .rank { position: absolute; left: 7px; top: 3px; font-size: 30px; font-weight: 800; letter-spacing: -1.5px; line-height: 1.1; }
+  .card svg { position: absolute; right: 6px; bottom: 7px; width: 30px; height: 30px; }
+  .mini { width: 24px; height: 33px; border-radius: 4px; background: #fdfdfb; position: relative; flex: none; display: inline-block; vertical-align: middle; }
+  .mini .rank { position: absolute; left: 3px; top: 0; font-size: 15px; font-weight: 800; letter-spacing: -.8px; }
+  .mini svg { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; }
+  .s { color: #1f2023; } .h { color: #e03131; } .d { color: #1c7ed6; } .c { color: #2b8a3e; }
+{{end}}
+
 {{define "head"}}<!DOCTYPE html>
 <html>
 <head>
@@ -9,26 +27,15 @@
   #poker { position: relative; width: 640px; background: radial-gradient(120% 90% at 50% 40%, #2a2c31 0%, #18191c 70%); }
   b { font-weight: 800; color: #f2f3f5; }
   .muted { color: #949ba4; }
-
-  .card { width: 58px; height: 80px; border-radius: 8px; background: #fdfdfb; position: relative; box-shadow: 0 4px 10px rgba(0,0,0,.4); flex: none; }
-  .card .rank { position: absolute; left: 7px; top: 3px; font-size: 30px; font-weight: 800; letter-spacing: -1.5px; line-height: 1.1; }
-  .card svg { position: absolute; right: 6px; bottom: 7px; width: 30px; height: 30px; }
+{{template "cardcss"}}
   .card.slot { background: rgba(0,0,0,.12); border: 2px dashed rgba(255,255,255,.16); box-shadow: none; }
-  .card.big { width: 92px; height: 128px; border-radius: 11px; }
-  .card.big .rank { left: 10px; top: 4px; font-size: 46px; letter-spacing: -2px; }
-  .card.big svg { right: 9px; bottom: 10px; width: 46px; height: 46px; }
-  .mini { width: 24px; height: 33px; border-radius: 4px; background: #fdfdfb; position: relative; flex: none; }
-  .mini .rank { position: absolute; left: 3px; top: 0; font-size: 15px; font-weight: 800; letter-spacing: -.8px; }
-  .mini svg { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; }
-  .s { color: #1f2023; } .h { color: #e03131; } .d { color: #1c7ed6; } .c { color: #2b8a3e; }
-
   .avatar { width: 56px; height: 56px; border-radius: 50%; overflow: hidden; flex: none; background: #5865f2;
     display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 800; position: relative; }
   .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .avatar.p1 { background: #eb459e; }
 
-  .stage { position: relative; height: 425px; }
-  .info { position: absolute; left: 18px; top: 14px; font-size: 13px; font-weight: 700; color: #949ba4; }
+  .stage { position: relative; height: 430px; }
+  .info { position: absolute; right: 18px; top: 14px; font-size: 13px; font-weight: 700; color: #949ba4; }
   .info .up { margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: #f0b232; color: #1a1b1e; font-size: 11px; font-weight: 900; letter-spacing: .6px; }
   .rail { position: absolute; left: 28px; top: 74px; width: 584px; height: 288px; border-radius: 144px;
     background: linear-gradient(180deg, #2b2d31, #101113); box-shadow: 0 18px 40px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.08); }
@@ -64,17 +71,29 @@
   .pot b { font-size: 20px; letter-spacing: 0; margin-left: 6px; color: #fff; }
   .board { display: flex; gap: 8px; }
 
+  .hole { position: absolute; display: flex; }
+  .hole.top { left: 92px; top: 26px; }
+  .hole.bottom { left: 58px; top: 288px; }
+  .hole.bottom.hidden { left: 92px; top: 316px; }
+  .hole .card:first-child { transform: rotate(-7deg); }
+  .hole .card:last-child { transform: rotate(6deg); margin-left: -14px; }
+  .hole .card { width: 66px; height: 92px; border-radius: 9px; box-shadow: 0 6px 16px rgba(0,0,0,.55); }
+  .hole .card .rank { font-size: 34px; }
+  .hole .card svg { width: 34px; height: 34px; }
+  .hole .back { width: 44px; height: 62px; border-radius: 7px; border: 3px solid #f4f4f6; flex: none;
+    background: repeating-linear-gradient(45deg, #4b5be0 0 5px, #3343c4 5px 10px); box-shadow: 0 4px 10px rgba(0,0,0,.5); }
+  .hole .back:first-child { transform: rotate(-7deg); }
+  .hole .back:last-child { transform: rotate(6deg); margin-left: -10px; }
+  .holding { position: absolute; left: 38px; top: 392px; width: 160px; text-align: center; font-size: 13px; font-weight: 800;
+    color: #f2f3f5; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.1); padding: 4px 8px; border-radius: 999px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
   .last { margin: 0 16px 14px; padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,.28);
     display: flex; flex-direction: column; gap: 8px; font-size: 15px; font-weight: 600; color: #b5bac1; }
   .last .label { font-size: 11px; font-weight: 900; letter-spacing: 1.2px; color: #80848e; text-transform: uppercase; margin-right: 8px; }
   .row { display: flex; align-items: center; gap: 5px; }
   .row .who { flex-direction: row; align-items: center; gap: 5px; font-size: 14px; font-weight: 700; color: #dbdee1; margin-right: 12px; }
   .row .who:last-child { margin-right: 0; }
-
-  #poker.hand { width: 470px; padding: 18px 20px; display: flex; align-items: center; gap: 20px; }
-  .hand .cards { display: flex; gap: 10px; }
-  .hand .label { font-size: 12px; font-weight: 900; letter-spacing: 1.3px; color: #80848e; text-transform: uppercase; }
-  .hand .what { font-size: 24px; font-weight: 800; line-height: 1.2; margin-top: 6px; }
 
   #poker.result { padding: 24px 22px 18px; }
   .result .title { display: flex; align-items: center; gap: 14px; }
@@ -94,17 +113,10 @@
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute">
-  <symbol id="h" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.6z"/></symbol>
-  <symbol id="d" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.5 20.5 12 12 22.5 3.5 12z"/></symbol>
-  <symbol id="s" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1.8C9.3 5.6 3.2 8.7 3.2 13.6a4.6 4.6 0 0 0 7.5 3.6c-.3 2-1.1 3.6-2.4 5h7.4c-1.3-1.4-2.1-3-2.4-5a4.6 4.6 0 0 0 7.5-3.6c0-4.9-6.1-8-8.8-11.8z"/></symbol>
-  <symbol id="c" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a4.6 4.6 0 0 0-4.3 6.2 4.6 4.6 0 1 0 2.9 8.3c-.3 2.2-1 3.9-2.3 5.5h7.4c-1.3-1.6-2-3.3-2.3-5.5a4.6 4.6 0 1 0 2.9-8.3A4.6 4.6 0 0 0 12 2z"/></symbol>
-  <symbol id="trophy" viewBox="0 0 24 24"><path fill="currentColor" d="M7 2h10v2h4v3a5 5 0 0 1-4.6 5A5 5 0 0 1 13 15.9V19h3v3H8v-3h3v-3.1A5 5 0 0 1 7.6 12 5 5 0 0 1 3 7V4h4zm0 4H5v1a3 3 0 0 0 2 2.8zm10 0v3.8A3 3 0 0 0 19 7V6z"/></symbol>
-</svg>
+{{template "suits"}}
 {{end}}
 
 {{define "card"}}<div class="card {{.Suit}}"><span class="rank">{{.Rank}}</span><svg><use href="#{{.Suit}}"/></svg></div>{{end}}
-{{define "bigcard"}}<div class="card big {{.Suit}}"><span class="rank">{{.Rank}}</span><svg><use href="#{{.Suit}}"/></svg></div>{{end}}
 {{define "mini"}}<div class="mini {{.Suit}}"><span class="rank">{{.Rank}}</span><svg><use href="#{{.Suit}}"/></svg></div>{{end}}
 {{define "avatar"}}<div class="avatar p{{.Seat}}">{{.Initial}}{{with .Avatar}}<img src="{{.}}" onerror="this.remove()">{{end}}</div>{{end}}
 
@@ -134,24 +146,16 @@
       <div class="board">{{range .Board}}{{template "card" .}}{{end}}{{range .Slots}}<div class="card slot"></div>{{end}}</div>
     </div>
     {{range .Seats}}
+    <div class="hole {{.Side}}{{if .Hidden}} hidden{{end}}">{{if .Hidden}}<div class="back"></div><div class="back"></div>{{else}}{{range .Cards}}{{template "card" .}}{{end}}{{end}}</div>
     <div class="pod {{.Side}}{{if .Turn}} turn{{end}}">
       {{template "avatar" .}}
       <div class="who"><div class="name">{{.Name}}</div>{{if .AllIn}}<div class="stack allin">All in</div>{{else}}<div class="stack">{{.Stack}}</div>{{end}}</div>
       {{if .Turn}}<div class="tag turn">To act</div>{{else if .Tag}}<div class="tag {{.TagClass}}">{{.Tag}}</div>{{end}}
     </div>
     {{end}}
+    {{with .Holding}}<div class="holding">{{.}}</div>{{end}}
   </div>
   {{with .Last}}{{template "last" .}}{{end}}
-</div>
-</body></html>{{end}}
-
-{{define "hand"}}{{template "head"}}
-<div id="poker" class="hand">
-  <div class="cards">{{range .Cards}}{{template "bigcard" .}}{{end}}</div>
-  <div>
-    <div class="label">Your hand · hand {{.Hand}}</div>
-    <div class="what">{{.What}}</div>
-  </div>
 </div>
 </body></html>{{end}}
 

@@ -3,7 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"fmt"
 	"html/template"
 	"math"
@@ -32,10 +32,10 @@ const pokerReady = `(async () => {
 	})));
 })()`
 
-//go:embed poker.html
-var pokerPage string
+//go:embed poker.html pokersite.html
+var pokerFiles embed.FS
 
-var pokerTemplates = template.Must(template.New("poker").Parse(pokerPage))
+var pokerTemplates = template.Must(template.ParseFS(pokerFiles, "*.html"))
 
 var (
 	pokerTabMu     sync.Mutex
@@ -56,6 +56,8 @@ type pokerSeatView struct {
 	AllIn         bool
 	Dealer, Turn  bool
 	Tag, TagClass string
+	Cards         []pokerCardView
+	Hidden        bool
 }
 
 type pokerTableView struct {
@@ -64,6 +66,7 @@ type pokerTableView struct {
 	Board                 []pokerCardView
 	Slots                 []struct{}
 	Seats                 []pokerSeatView
+	Holding               string
 	Last                  *pokerLastView
 }
 
@@ -78,12 +81,6 @@ type pokerLastView struct {
 	Split                bool
 	Players              []pokerShownHand
 	Board                []pokerCardView
-}
-
-type pokerHandView struct {
-	Hand  int
-	What  string
-	Cards []pokerCardView
 }
 
 type pokerScoreView struct {
@@ -159,7 +156,9 @@ func pokerInitial(name string) string {
 	return "?"
 }
 
-func (t *pokerTable) tableView() pokerTableView {
+// tableView is the table as viewer sees it: sitting at the bottom, with their own cards face up. A viewer of -1
+// isn't playing and sees neither player's cards.
+func (t *pokerTable) tableView(viewer int) pokerTableView {
 	g := t.game
 	small, big := g.Blinds()
 	view := pokerTableView{
@@ -172,10 +171,15 @@ func (t *pokerTable) tableView() pokerTableView {
 		Slots:    make([]struct{}, 5-len(g.Board)),
 		Last:     t.lastView(g.Last),
 	}
-	for seat, s := range g.Seats {
+	if viewer >= 0 {
+		view.Holding = pokerCapitalize(poker.Describe(g.Seats[viewer].Cards, g.Board))
+	}
+	bottom := max(viewer, 0)
+	for _, seat := range [2]int{1 - bottom, bottom} {
+		s := g.Seats[seat]
 		v := pokerSeatView{
 			Seat:    seat,
-			Side:    [...]string{"top", "bottom"}[seat],
+			Side:    "top",
 			Name:    t.names[seat],
 			Initial: pokerInitial(t.names[seat]),
 			Avatar:  t.avatars[seat],
@@ -184,6 +188,13 @@ func (t *pokerTable) tableView() pokerTableView {
 			AllIn:   s.Stack == 0,
 			Dealer:  seat == g.Button,
 			Turn:    seat == g.ToAct,
+			Hidden:  seat != viewer,
+		}
+		if seat == bottom {
+			v.Side = "bottom"
+		}
+		if seat == viewer {
+			v.Cards = pokerCardViews(s.Cards[:]...)
 		}
 		for _, m := range slices.Backward(g.Moves) {
 			if m.Street != g.Street {
@@ -235,32 +246,18 @@ func (t *pokerTable) lastView(r *poker.Result) *pokerLastView {
 	return view
 }
 
-func (t *pokerTable) handView(seat int) pokerHandView {
-	g := t.game
-	return pokerHandView{
-		Hand:  g.Hands,
-		What:  pokerCapitalize(poker.Describe(g.Seats[seat].Cards, g.Board)),
-		Cards: pokerCardViews(g.Seats[seat].Cards[:]...),
-	}
-}
-
-func (t *pokerTable) resultView() pokerResultView {
-	g := t.game
-	if t.scores == nil {
-		scores := g.Scores()
-		t.scores = &scores
-	}
+func (t *pokerTable) resultView(game *pokerGame) pokerResultView {
 	view := pokerResultView{
-		Winner: t.names[g.Winner],
-		Reason: fmt.Sprintf("%s ran out of chips on hand %d", t.names[1-g.Winner], g.Hands),
-		Last:   t.lastView(g.Last),
+		Winner: t.names[game.Winner],
+		Reason: fmt.Sprintf("%s ran out of chips on hand %d", t.names[1-game.Winner], len(game.Hands)),
 	}
-	if t.conceded {
-		view.Reason = fmt.Sprintf("%s conceded on hand %d", t.names[1-g.Winner], g.Hands)
-		view.Last = nil
+	if game.Conceded {
+		view.Reason = fmt.Sprintf("%s conceded on hand %d", t.names[1-game.Winner], len(game.Hands)+1)
+	} else if n := len(game.Hands); n > 0 {
+		view.Last = t.lastView(game.Hands[n-1])
 	}
-	for seat, score := range t.scores {
-		v := pokerScoreView{Name: t.names[seat], Won: seat == g.Winner, Good: score.Good, Total: score.Total}
+	for seat, score := range poker.Tally(game.Judgments) {
+		v := pokerScoreView{Name: t.names[seat], Won: seat == game.Winner, Good: score.Good, Total: score.Total}
 		if score.Total > 0 {
 			v.Score = (100*score.Good + score.Total/2) / score.Total
 			v.Dash = fmt.Sprintf("%.1f", 2*math.Pi*36*float64(v.Score)/100)

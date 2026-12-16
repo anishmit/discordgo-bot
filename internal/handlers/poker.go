@@ -3,10 +3,10 @@ package handlers
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,34 +14,14 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/anishmit/discordgo-bot/internal/database"
 	"github.com/anishmit/discordgo-bot/internal/poker"
 )
 
 const (
 	pokerPrefix = "poker"
-	// Discord takes followups on an interaction for 15 minutes.
-	pokerFollowupWindow = 14 * time.Minute
-	pokerDBTimeout      = 2500 * time.Millisecond
-	pokerLeaderboardLen = 15
-)
-
-const (
-	createPokerSQL = `CREATE TABLE IF NOT EXISTS poker_matches (
-	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-	winner_id bigint NOT NULL,
-	loser_id bigint NOT NULL,
-	hands integer NOT NULL,
-	timestamp_ms bigint NOT NULL
-)`
-	insertPokerMatchSQL       = `INSERT INTO poker_matches (winner_id, loser_id, hands, timestamp_ms) VALUES ($1, $2, $3, $4)`
-	selectPokerLeaderboardSQL = `SELECT user_id, count(*) FILTER (WHERE won) AS wins, count(*) FILTER (WHERE NOT won) AS losses
-FROM (SELECT winner_id AS user_id, true AS won FROM poker_matches UNION ALL SELECT loser_id, false FROM poker_matches) results
-GROUP BY user_id
-ORDER BY wins DESC, losses, user_id
-LIMIT $1`
+	// pokerTokenLife is a little under the 15 minutes Discord accepts an interaction's token for.
+	pokerTokenLife = 14 * time.Minute
 )
 
 var (
@@ -52,37 +32,56 @@ var (
 	pokerPlaying  = map[string]bool{}
 )
 
+// A pokerTable is one challenge and the match it turns into. Each player plays on their own ephemeral table, and
+// the only public message is a card that pings whoever's turn it is. The card's button works for anyone: it
+// brings a player's table back if they dismissed it, and shows everyone else the game without the players' cards.
 type pokerTable struct {
-	id        string
-	s         *discordgo.Session
-	channelID string
-	players   [2]string
-	names     [2]string
-	avatars   [2]string
-	posts     chan struct{}
+	id      string
+	s       *discordgo.Session
+	channel string
+	players [2]string
+	names   [2]string
+	avatars [2]string
+	posts   chan struct{}
 
 	mu   sync.Mutex
 	game *poker.Game
 	// seq goes up with every change, and the action buttons carry it so a click on an old table is refused.
-	seq      int
+	seq int
+	// views are the latest interactions whose original response is each player's table. An ephemeral message
+	// can only be changed through those, and only while their token lasts.
+	views   [2]*discordgo.Interaction
+	notices [2]string
+	dirty   [2]bool
+	mover   int
+	repost  bool
+	card    string
+
+	started  time.Time
 	conceded bool
 	closed   bool
-	// latest is each player's last interaction, whose token can send them private followups for a while.
-	latest [2]*discordgo.Interaction
-	// hands are the private messages showing each player their cards, so each can go when a newer one is sent.
-	hands  [2]pokerMessage
-	scores *[2]poker.Score
 }
 
-type pokerMessage struct {
-	interaction *discordgo.Interaction
-	id          string
+// pokerScreen is one player's table at a moment, gathered while the table is locked and drawn after.
+type pokerScreen struct {
+	to       *discordgo.Interaction
+	table    pokerTableView
+	line     string
+	details  string
+	controls []discordgo.MessageComponent
 }
 
-type pokerStanding struct {
-	UserID int64
-	Wins   int64
-	Losses int64
+// pokerEdit lists the message's attachments, since an edit that doesn't would keep the old image beside the new one.
+type pokerEdit struct {
+	Flags           discordgo.MessageFlags            `json:"flags"`
+	Components      []discordgo.MessageComponent      `json:"components"`
+	Attachments     []pokerAttachment                 `json:"attachments"`
+	AllowedMentions *discordgo.MessageAllowedMentions `json:"allowed_mentions"`
+}
+
+type pokerAttachment struct {
+	ID       string `json:"id"`
+	Filename string `json:"filename"`
 }
 
 func init() {
@@ -90,12 +89,6 @@ func init() {
 	registerCommandHandler("poker", pokerCommandHandler)
 	registerComponentHandler(pokerPrefix, pokerComponentHandler)
 	registerModalHandler(pokerPrefix, pokerModalHandler)
-}
-
-func pokerReadyHandler(s *discordgo.Session, r *discordgo.Ready) {
-	if _, err := database.Pool.Exec(context.Background(), createPokerSQL); err != nil {
-		log.Println("Error creating poker matches table", err)
-	}
 }
 
 func pokerCommandHandler(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -149,33 +142,37 @@ func pokerOpen(s *discordgo.Session, i *discordgo.InteractionCreate, opponent *d
 		challenger, challengerNick = i.Member.User, i.Member.Nick
 	}
 	t := &pokerTable{
-		id:        i.ID,
-		s:         s,
-		channelID: i.ChannelID,
-		players:   [2]string{challenger.ID, opponent.ID},
-		names:     [2]string{cmp.Or(challengerNick, challenger.DisplayName()), cmp.Or(opponentNick, opponent.DisplayName())},
-		avatars:   [2]string{challenger.AvatarURL("128"), opponent.AvatarURL("128")},
-		posts:     make(chan struct{}, 1),
+		id:      i.ID,
+		s:       s,
+		channel: i.ChannelID,
+		players: [2]string{challenger.ID, opponent.ID},
+		names:   [2]string{cmp.Or(challengerNick, challenger.DisplayName()), cmp.Or(opponentNick, opponent.DisplayName())},
+		avatars: [2]string{challenger.AvatarURL("128"), opponent.AvatarURL("128")},
+		posts:   make(chan struct{}, 1),
 	}
-	t.latest[0] = i.Interaction
+	t.views[0] = i.Interaction
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	pokerTablesMu.Lock()
 	pokerTables[t.id] = t
 	pokerTablesMu.Unlock()
 
-	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{
-			Flags:           discordgo.MessageFlagsIsComponentsV2,
-			AllowedMentions: &discordgo.MessageAllowedMentions{Users: []string{opponent.ID}},
-			Components:      t.challengeComponents(),
-		},
+	if !t.privately(i, t.challengerNote()) {
+		t.close()
+		return
+	}
+	card, err := s.ChannelMessageSendComplex(t.channel, &discordgo.MessageSend{
+		Flags:           discordgo.MessageFlagsIsComponentsV2,
+		AllowedMentions: &discordgo.MessageAllowedMentions{Users: []string{opponent.ID}},
+		Components:      t.challengeCard(),
 	})
 	if err != nil {
-		log.Println("Error responding to interaction", err)
+		log.Println("Error sending poker challenge", err)
 		t.close()
+		go t.edit(i.Interaction, pokerNotice("I couldn't post the challenge in this channel."))
+		return
 	}
+	t.card = card.ID
 }
 
 func pokerComponentHandler(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -207,11 +204,9 @@ func pokerHandle(s *discordgo.Session, i *discordgo.InteractionCreate, customID,
 	}
 
 	seat := slices.Index(t.players[:], interactionUserID(i))
-	action := parts[1]
-	if seat >= 0 && action != "raise" {
-		t.latest[seat] = i.Interaction
-	}
-	switch action {
+	switch action := parts[1]; action {
+	case "open":
+		t.open(i, seat)
 	case "accept":
 		t.accept(i, seat)
 	case "decline":
@@ -222,8 +217,6 @@ func pokerHandle(s *discordgo.Session, i *discordgo.InteractionCreate, customID,
 			return
 		}
 		switch action {
-		case "hand":
-			t.showHand(i, seat)
 		case "concede":
 			t.askConcede(i, seat)
 		case "resign":
@@ -240,13 +233,44 @@ func pokerHandle(s *discordgo.Session, i *discordgo.InteractionCreate, customID,
 	}
 }
 
+func (t *pokerTable) open(i *discordgo.InteractionCreate, seat int) {
+	switch {
+	case t.game != nil && seat >= 0:
+		if t.think(i) {
+			t.views[seat], t.dirty[seat] = i.Interaction, true
+			t.signal()
+		}
+	case t.game != nil:
+		t.watch(i)
+	case seat == 0:
+		if t.privately(i, t.challengerNote()) {
+			t.views[0] = i.Interaction
+		}
+	case seat == 1:
+		if t.privately(i, t.challengedNote()) {
+			t.views[1] = i.Interaction
+		}
+	default:
+		t.reply(i, "<@%s> challenged <@%s>. Once they accept, you can watch the game from here.", t.players[0], t.players[1])
+	}
+}
+
+func (t *pokerTable) watch(i *discordgo.InteractionCreate) {
+	if !t.think(i) {
+		return
+	}
+	sc := pokerScreen{to: i.Interaction, table: t.tableView(-1), line: t.line(-1), details: t.details(-1)}
+	go func() {
+		components, files := sc.draw()
+		t.edit(sc.to, components, files...)
+	}()
+}
+
 func (t *pokerTable) accept(i *discordgo.InteractionCreate, seat int) {
 	switch {
 	case t.game != nil:
 		t.reply(i, "The match has already started.")
-	case seat == 0:
-		t.reply(i, "Waiting for <@%s> to accept.", t.players[1])
-	case seat < 0:
+	case seat != 1:
 		t.reply(i, "This challenge is for <@%s>.", t.players[1])
 	default:
 		if busy := pokerSit(t.players); busy != "" {
@@ -254,35 +278,57 @@ func (t *pokerTable) accept(i *discordgo.InteractionCreate, seat int) {
 			return
 		}
 		t.game = poker.NewGame(rand.IntN(2))
-		t.respond(i, pokerNotice("<@%s> accepted <@%s>'s challenge.", t.players[1], t.players[0]))
+		t.started = time.Now()
+		t.acknowledge(i)
+		t.views[1], t.mover = i.Interaction, 1
 		go t.post()
 		t.changed()
 	}
 }
 
 func (t *pokerTable) decline(i *discordgo.InteractionCreate, seat int) {
-	var notice []discordgo.MessageComponent
+	var other, public string
 	switch {
 	case t.game != nil:
 		t.reply(i, "The match has already started.")
 		return
 	case seat == 1:
-		notice = pokerNotice("<@%s> declined <@%s>'s challenge.", t.players[1], t.players[0])
+		t.update(i, pokerNotice("You declined <@%s>'s challenge.", t.players[0]))
+		other, public = fmt.Sprintf("<@%s> declined your challenge.", t.players[1]), fmt.Sprintf("<@%s> declined <@%s>'s challenge.", t.players[1], t.players[0])
 	case seat == 0:
-		notice = pokerNotice("<@%s> called off the challenge.", t.players[0])
+		t.update(i, pokerNotice("You called off the challenge to <@%s>.", t.players[1]))
+		other, public = fmt.Sprintf("<@%s> called off the challenge.", t.players[0]), fmt.Sprintf("<@%s> called off the challenge to <@%s>.", t.players[0], t.players[1])
 	default:
 		t.reply(i, "This challenge is for <@%s>.", t.players[1])
 		return
 	}
 	t.close()
-	t.respond(i, notice)
+	view, card := t.views[1-seat], t.card
+	go func() {
+		if !pokerExpired(view) {
+			t.edit(view, pokerNotice("%s", other))
+		}
+		_, err := t.s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+			ID:              card,
+			Channel:         t.channel,
+			Flags:           discordgo.MessageFlagsIsComponentsV2,
+			AllowedMentions: &discordgo.MessageAllowedMentions{},
+			Components:      &[]discordgo.MessageComponent{pokerText(public)},
+		})
+		if err != nil {
+			log.Println("Error editing poker challenge", err)
+		}
+	}()
 }
 
 func (t *pokerTable) play(i *discordgo.InteractionCreate, seat int, action string, seq int, amount string) {
 	g := t.game
 	switch {
 	case seq != t.seq:
-		t.reply(i, "The table changed before that went through.")
+		t.acknowledge(i)
+		t.views[seat], t.dirty[seat] = i.Interaction, true
+		t.notices[seat] = "That didn't go through because the table changed."
+		t.signal()
 		return
 	case seat != g.ToAct:
 		t.reply(i, "It's not your turn.")
@@ -316,8 +362,9 @@ func (t *pokerTable) play(i *discordgo.InteractionCreate, seat int, action strin
 		t.reply(i, "You can't do that right now.")
 		return
 	}
-	t.changed()
 	t.acknowledge(i)
+	t.views[seat], t.mover = i.Interaction, seat
+	t.changed()
 }
 
 func (t *pokerTable) askAmount(i *discordgo.InteractionCreate, o poker.Options) {
@@ -348,179 +395,156 @@ func (t *pokerTable) askAmount(i *discordgo.InteractionCreate, o poker.Options) 
 	}
 }
 
-// showHand answers before drawing, since a first drawing can take longer than Discord waits for an answer.
-func (t *pokerTable) showHand(i *discordgo.InteractionCreate, seat int) {
-	err := t.s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral},
-	})
-	if err != nil {
-		log.Println("Error responding to interaction", err)
-		return
-	}
-	view, text := t.handView(seat), t.handText(seat)
-	go func() {
-		edit := &discordgo.WebhookEdit{AllowedMentions: &discordgo.MessageAllowedMentions{}}
-		if image, err := pokerRender("hand", view); err != nil {
-			log.Println("Error drawing poker hand", err)
-			edit.Content = &text
-		} else {
-			edit.Files = []*discordgo.File{pokerFile("hand.png", image)}
-		}
-		if _, err := t.s.InteractionResponseEdit(i.Interaction, edit); err != nil {
-			log.Println("Error showing poker hand", err)
-			return
-		}
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		if t.closed {
-			go t.deleteHand(pokerMessage{i.Interaction, "@original"})
-			return
-		}
-		t.replaceHand(seat, pokerMessage{i.Interaction, "@original"})
-	}()
-}
-
 func (t *pokerTable) askConcede(i *discordgo.InteractionCreate, seat int) {
-	err := t.s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{
-			Flags:           discordgo.MessageFlagsIsComponentsV2 | discordgo.MessageFlagsEphemeral,
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
-			Components: []discordgo.MessageComponent{
-				pokerText(fmt.Sprintf("Concede the match to <@%s>?", t.players[1-seat])),
-				discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-					discordgo.Button{Label: "Concede", Style: discordgo.DangerButton, CustomID: t.customID("resign")},
-				}},
-			},
-		},
+	t.privately(i, []discordgo.MessageComponent{
+		pokerText(fmt.Sprintf("Concede the match to <@%s>?", t.players[1-seat])),
+		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+			discordgo.Button{Label: "Concede", Style: discordgo.DangerButton, CustomID: t.customID("resign")},
+		}},
 	})
-	if err != nil {
-		log.Println("Error responding to interaction", err)
-	}
 }
 
 func (t *pokerTable) concede(i *discordgo.InteractionCreate, seat int) {
 	t.game.Concede(seat)
-	t.conceded = true
+	t.conceded, t.mover = true, seat
 	t.changed()
-	t.respond(i, []discordgo.MessageComponent{pokerText("You conceded the match.")})
+	t.update(i, pokerNotice("You conceded the match."))
 }
 
 func (t *pokerTable) changed() {
 	t.seq++
+	t.dirty, t.repost = [2]bool{true, true}, true
 	if t.game.Over() {
 		t.close()
-		winner := t.game.Winner
-		go pokerSaveMatch(t.players[winner], t.players[1-winner], t.game.Hands)
 	}
+	t.signal()
+}
+
+func (t *pokerTable) signal() {
 	select {
 	case t.posts <- struct{}{}:
 	default:
 	}
 }
 
-// post sends the table as a new message after every change, pinging whoever's turn it is, and deletes the one
-// before it so the table stays at the bottom of the channel. Changes that come in while a message is sending
-// are posted together. If the table can't be drawn, it goes out as text.
+// post keeps both players' tables and the public card up to date. Changes that come in while it's busy are
+// shown together, and a table that can't be drawn is shown as text.
 func (t *pokerTable) post() {
-	previous := ""
 	for range t.posts {
 		t.mu.Lock()
-		over := t.game.Over()
-		pinged, turn := t.players[:], -1
-		page, view := "result", any(nil)
-		var reply *discordgo.Interaction
-		var hand pokerHandView
-		var handText string
-		if over {
-			view = t.resultView()
-		} else {
-			turn = t.game.ToAct
-			pinged = t.players[turn : turn+1]
-			page, view = "table", t.tableView()
-			if t.latest[turn] != nil && !pokerExpired(t.latest[turn]) {
-				reply, hand, handText = t.latest[turn], t.handView(turn), t.handText(turn)
-			}
-		}
-		line, text, controls := t.pingLine(), t.textComponents(), t.controls()
-		t.mu.Unlock()
-
-		send := &discordgo.MessageSend{
-			Flags:           discordgo.MessageFlagsIsComponentsV2,
-			AllowedMentions: &discordgo.MessageAllowedMentions{Users: slices.Clone(pinged)},
-			Components:      text,
-		}
-		if image, err := pokerRender(page, view); err != nil {
-			log.Println("Error drawing poker table", err)
-		} else {
-			send.Components = append([]discordgo.MessageComponent{pokerText(line), pokerGallery("table.png")}, controls...)
-			send.Files = []*discordgo.File{pokerFile("table.png", image)}
-		}
-		msg, err := t.s.ChannelMessageSendComplex(t.channelID, send)
-		if err != nil {
-			log.Println("Error sending poker table", err)
-		} else {
-			if previous != "" {
-				if err := t.s.ChannelMessageDelete(t.channelID, previous); err != nil {
-					log.Println("Error deleting old poker table", err)
-				}
-			}
-			previous = msg.ID
-		}
-		if reply != nil {
-			t.sendHand(turn, reply, hand, handText)
-		}
-		if over {
-			t.mu.Lock()
-			hands := t.hands
-			t.hands = [2]pokerMessage{}
+		if t.game.Over() {
+			game, views := t.record(), t.views
 			t.mu.Unlock()
-			for _, h := range hands {
-				t.deleteHand(h)
-			}
+			t.finish(game, views)
 			return
 		}
+		var screens []pokerScreen
+		for _, seat := range [2]int{t.mover, 1 - t.mover} {
+			if t.dirty[seat] && !pokerExpired(t.views[seat]) {
+				screens = append(screens, t.screen(seat))
+			}
+			t.dirty[seat], t.notices[seat] = false, ""
+		}
+		var card []discordgo.MessageComponent
+		if t.repost {
+			card = t.turnCard()
+		}
+		t.repost = false
+		actor := t.players[t.game.ToAct]
+		t.mu.Unlock()
+
+		var wg sync.WaitGroup
+		for _, sc := range screens {
+			components, files := sc.draw()
+			wg.Go(func() { t.edit(sc.to, components, files...) })
+		}
+		if card != nil {
+			t.replaceCard(card, actor)
+		}
+		wg.Wait()
 	}
 }
 
-func (t *pokerTable) sendHand(seat int, reply *discordgo.Interaction, view pokerHandView, text string) {
-	params := &discordgo.WebhookParams{Flags: discordgo.MessageFlagsEphemeral, AllowedMentions: &discordgo.MessageAllowedMentions{}}
-	if image, err := pokerRender("hand", view); err != nil {
-		log.Println("Error drawing poker hand", err)
-		params.Content = text
-	} else {
-		params.Files = []*discordgo.File{pokerFile("hand.png", image)}
-	}
-	msg, err := t.s.FollowupMessageCreate(reply, true, params)
+func (t *pokerTable) finish(game *pokerGame, views [2]*discordgo.Interaction) {
+	id, err := pokerSaveGame(game)
 	if err != nil {
-		log.Println("Error sending poker hand", err)
+		log.Println("Error saving poker game", err)
+	}
+	links := pokerLinks(id)
+	image, err := pokerRender("result", t.resultView(game))
+	if err != nil {
+		log.Println("Error drawing poker result", err)
+	}
+	var wg sync.WaitGroup
+	for seat, view := range views {
+		if pokerExpired(view) {
+			continue
+		}
+		line := fmt.Sprintf("**<@%s> won the match**", t.players[game.Winner])
+		if seat == game.Winner {
+			line = "**You won the match!**"
+		}
+		components := append([]discordgo.MessageComponent{pokerText(line + "\n" + t.scoresText(game))}, links...)
+		var files []*discordgo.File
+		if image != nil {
+			components = append([]discordgo.MessageComponent{pokerText(line), pokerGallery("result.png")}, links...)
+			files = []*discordgo.File{pokerFile("result.png", image)}
+		}
+		wg.Go(func() { t.edit(view, components, files...) })
+	}
+	t.replaceCard(t.finalCard(game, links), t.players[:]...)
+	wg.Wait()
+}
+
+func (t *pokerTable) replaceCard(components []discordgo.MessageComponent, pings ...string) {
+	msg, err := t.s.ChannelMessageSendComplex(t.channel, &discordgo.MessageSend{
+		Flags:           discordgo.MessageFlagsIsComponentsV2,
+		AllowedMentions: &discordgo.MessageAllowedMentions{Users: pings},
+		Components:      components,
+	})
+	if err != nil {
+		log.Println("Error sending poker card", err)
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.replaceHand(seat, pokerMessage{reply, msg.ID})
-}
-
-// replaceHand must be called with t.mu held.
-func (t *pokerTable) replaceHand(seat int, m pokerMessage) {
-	old := t.hands[seat]
-	t.hands[seat] = m
-	go t.deleteHand(old)
-}
-
-func (t *pokerTable) deleteHand(m pokerMessage) {
-	if m.interaction == nil || pokerExpired(m.interaction) {
+	old := t.card
+	t.card = msg.ID
+	t.mu.Unlock()
+	if old == "" {
 		return
 	}
-	if err := t.s.FollowupMessageDelete(m.interaction, m.id); err != nil {
-		log.Println("Error deleting poker hand", err)
+	if err := t.s.ChannelMessageDelete(t.channel, old); err != nil {
+		log.Println("Error deleting old poker card", err)
+	}
+}
+
+// edit changes the original response of an interaction, which for a button is the message it's on.
+func (t *pokerTable) edit(to *discordgo.Interaction, components []discordgo.MessageComponent, files ...*discordgo.File) {
+	edit := pokerEdit{
+		Flags:           discordgo.MessageFlagsIsComponentsV2,
+		Components:      components,
+		Attachments:     []pokerAttachment{},
+		AllowedMentions: &discordgo.MessageAllowedMentions{},
+	}
+	for n, file := range files {
+		edit.Attachments = append(edit.Attachments, pokerAttachment{strconv.Itoa(n), file.Name})
+	}
+	contentType, body, err := discordgo.MultipartBodyWithJSON(edit, files)
+	if err == nil {
+		uri := discordgo.EndpointWebhookMessage(to.AppID, to.Token, "@original")
+		_, err = t.s.RequestRaw(http.MethodPatch, uri, contentType, body, uri, 0)
+	}
+	if err != nil {
+		log.Println("Error editing poker table", err)
 	}
 }
 
 func pokerExpired(i *discordgo.Interaction) bool {
+	if i == nil {
+		return true
+	}
 	created, err := discordgo.SnowflakeTimestamp(i.ID)
-	return err != nil || time.Since(created) > pokerFollowupWindow
+	return err != nil || time.Since(created) > pokerTokenLife
 }
 
 func (t *pokerTable) close() {
@@ -556,14 +580,31 @@ func pokerSit(players [2]string) (busy string) {
 }
 
 func (t *pokerTable) acknowledge(i *discordgo.InteractionCreate) {
-	err := t.s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate})
-	if err != nil {
-		log.Println("Error responding to interaction", err)
-	}
+	t.respond(i, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate})
 }
 
-func (t *pokerTable) respond(i *discordgo.InteractionCreate, components []discordgo.MessageComponent) {
-	err := t.s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+// think answers with a private message to fill in once the table is drawn, since drawing can take longer than
+// Discord waits for an answer.
+func (t *pokerTable) think(i *discordgo.InteractionCreate) bool {
+	return t.respond(i, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral},
+	})
+}
+
+func (t *pokerTable) privately(i *discordgo.InteractionCreate, components []discordgo.MessageComponent) bool {
+	return t.respond(i, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Flags:           discordgo.MessageFlagsIsComponentsV2 | discordgo.MessageFlagsEphemeral,
+			AllowedMentions: &discordgo.MessageAllowedMentions{},
+			Components:      components,
+		},
+	})
+}
+
+func (t *pokerTable) update(i *discordgo.InteractionCreate, components []discordgo.MessageComponent) {
+	t.respond(i, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseUpdateMessage,
 		Data: &discordgo.InteractionResponseData{
 			Flags:           discordgo.MessageFlagsIsComponentsV2,
@@ -571,9 +612,14 @@ func (t *pokerTable) respond(i *discordgo.InteractionCreate, components []discor
 			Components:      components,
 		},
 	})
-	if err != nil {
+}
+
+func (t *pokerTable) respond(i *discordgo.InteractionCreate, response *discordgo.InteractionResponse) bool {
+	if err := t.s.InteractionRespond(i.Interaction, response); err != nil {
 		log.Println("Error responding to interaction", err)
+		return false
 	}
+	return true
 }
 
 func (t *pokerTable) reply(i *discordgo.InteractionCreate, format string, args ...any) {
@@ -588,11 +634,36 @@ func (t *pokerTable) actionID(action string) string {
 	return t.customID(action) + ":" + strconv.Itoa(t.seq)
 }
 
-func (t *pokerTable) challengeComponents() []discordgo.MessageComponent {
+func (t *pokerTable) openRow(label string) discordgo.ActionsRow {
+	return discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+		discordgo.Button{Label: label, Style: discordgo.PrimaryButton, CustomID: t.customID("open")},
+	}}
+}
+
+func pokerRules() string {
 	small, big := poker.Blinds(0)
+	return fmt.Sprintf("-# %d chips each · blinds start at %d/%d and go up every %d hands", poker.StartingStack, small, big, poker.HandsPerLevel)
+}
+
+func (t *pokerTable) challengeCard() []discordgo.MessageComponent {
 	return []discordgo.MessageComponent{
-		pokerText(fmt.Sprintf("## Poker challenge\n<@%s> challenged <@%s> to heads-up Texas hold'em\n-# %d chips each · blinds start at %d/%d and go up every %d hands",
-			t.players[0], t.players[1], poker.StartingStack, small, big, poker.HandsPerLevel)),
+		pokerText(fmt.Sprintf("<@%s>, <@%s> challenged you to heads-up Texas hold'em.\n%s", t.players[1], t.players[0], pokerRules())),
+		t.openRow("Open"),
+	}
+}
+
+func (t *pokerTable) challengerNote() []discordgo.MessageComponent {
+	return []discordgo.MessageComponent{
+		pokerText(fmt.Sprintf("You challenged <@%s> to heads-up Texas hold'em. Waiting for them to accept.\n%s", t.players[1], pokerRules())),
+		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+			discordgo.Button{Label: "Call off", Style: discordgo.SecondaryButton, CustomID: t.customID("decline")},
+		}},
+	}
+}
+
+func (t *pokerTable) challengedNote() []discordgo.MessageComponent {
+	return []discordgo.MessageComponent{
+		pokerText(fmt.Sprintf("<@%s> challenged you to heads-up Texas hold'em.\n%s", t.players[0], pokerRules())),
 		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 			discordgo.Button{Label: "Accept", Style: discordgo.SuccessButton, CustomID: t.customID("accept")},
 			discordgo.Button{Label: "Decline", Style: discordgo.DangerButton, CustomID: t.customID("decline")},
@@ -600,137 +671,111 @@ func (t *pokerTable) challengeComponents() []discordgo.MessageComponent {
 	}
 }
 
-func (t *pokerTable) textComponents() []discordgo.MessageComponent {
-	if t.game.Over() {
-		return t.finalComponents()
-	}
-	return append([]discordgo.MessageComponent{
-		pokerText(t.headline()),
-		discordgo.Separator{},
-		pokerText(t.tableText()),
-		discordgo.Separator{},
-		pokerText(t.footer()),
-	}, t.controls()...)
-}
-
-func (t *pokerTable) controls() []discordgo.MessageComponent {
-	if t.game.Over() {
-		return nil
-	}
+func (t *pokerTable) turnCard() []discordgo.MessageComponent {
+	g := t.game
+	small, big := g.Blinds()
 	return []discordgo.MessageComponent{
-		discordgo.ActionsRow{Components: t.actionButtons()},
-		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.Button{Label: "My hand", Emoji: &discordgo.ComponentEmoji{Name: "🃏"}, Style: discordgo.SecondaryButton, CustomID: t.customID("hand")},
-			discordgo.Button{Label: "Concede", Style: discordgo.SecondaryButton, CustomID: t.customID("concede")},
-		}},
+		pokerText(fmt.Sprintf("<@%s>, your turn%s\n-# Hand %d · Blinds %d/%d · Pot %d", t.players[g.ToAct], t.news(g.ToAct), g.Hands, small, big, g.Pot())),
+		t.openRow("Open table"),
 	}
 }
 
-func (t *pokerTable) pingLine() string {
-	g := t.game
-	if g.Over() {
-		return fmt.Sprintf("🏆 <@%s> beat <@%s>", t.players[g.Winner], t.players[1-g.Winner])
+func (t *pokerTable) finalCard(game *pokerGame, links []discordgo.MessageComponent) []discordgo.MessageComponent {
+	w, l := game.Winner, 1-game.Winner
+	how := fmt.Sprintf("<@%s> ran out of chips on hand %d", t.players[l], len(game.Hands))
+	if game.Conceded {
+		how = fmt.Sprintf("<@%s> conceded on hand %d", t.players[l], len(game.Hands)+1)
 	}
-	text := fmt.Sprintf("<@%s>'s turn", t.players[g.ToAct])
-	switch n := len(g.Moves); {
-	case n > 0:
-		last := g.Moves[n-1]
-		text += " · " + t.moveText(last)
-		if last.Street != g.Street {
-			text += ", here's the " + strings.ToLower(pokerStreets[g.Street])
-		}
-	case g.Last != nil:
-		text += " · " + t.winnerText(g.Last)
-	}
-	return text
+	return append([]discordgo.MessageComponent{pokerText(fmt.Sprintf("<@%s> won the poker match against <@%s>\n-# %s", t.players[w], t.players[l], how))}, links...)
 }
 
-func (t *pokerTable) headline() string {
+func (t *pokerTable) screen(seat int) pokerScreen {
+	line := t.line(seat)
+	if t.notices[seat] != "" {
+		line += "\n-# " + t.notices[seat]
+	}
+	return pokerScreen{to: t.views[seat], table: t.tableView(seat), line: line, details: t.details(seat), controls: t.controls(seat)}
+}
+
+func (sc pokerScreen) draw() ([]discordgo.MessageComponent, []*discordgo.File) {
+	image, err := pokerRender("table", sc.table)
+	if err != nil {
+		log.Println("Error drawing poker table", err)
+		return append([]discordgo.MessageComponent{pokerText(sc.line + "\n" + sc.details)}, sc.controls...), nil
+	}
+	return append([]discordgo.MessageComponent{pokerText(sc.line), pokerGallery("table.png")}, sc.controls...), []*discordgo.File{pokerFile("table.png", image)}
+}
+
+// line is the text over a table, saying whose turn it is and what just happened. A viewer of -1 isn't playing.
+func (t *pokerTable) line(viewer int) string {
 	g := t.game
-	text := fmt.Sprintf("## <@%s>'s turn", t.players[g.ToAct])
+	text := fmt.Sprintf("Waiting for <@%s>", t.players[g.ToAct])
+	switch viewer {
+	case g.ToAct:
+		text = "**Your turn**"
+	case -1:
+		text = fmt.Sprintf("<@%s>'s turn", t.players[g.ToAct])
+	}
+	return text + t.news(viewer)
+}
+
+func (t *pokerTable) news(viewer int) string {
+	g := t.game
 	if n := len(g.Moves); n > 0 {
 		last := g.Moves[n-1]
-		text += "\n" + t.moveText(last)
+		text := " · " + t.moveText(viewer, last)
 		if last.Street != g.Street {
-			text += ", here's the " + strings.ToLower(pokerStreets[g.Street])
+			text += ", on to the " + strings.ToLower(pokerStreets[g.Street])
 		}
 		return text
 	}
 	if g.Last != nil {
-		text += "\n" + t.resultText(g.Last)
+		return " · last hand, " + t.winnerText(viewer, g.Last)
 	}
-	if g.BlindsRose() {
-		small, big := g.Blinds()
-		text += fmt.Sprintf("\n-# Blinds are up to %d/%d", small, big)
+	return ""
+}
+
+func (t *pokerTable) moveText(viewer int, m poker.Move) string {
+	who, is := fmt.Sprintf("<@%s>", t.players[m.Seat]), "is"
+	if m.Seat == viewer {
+		who, is = "you", "are"
+	}
+	var text string
+	switch m.Action {
+	case poker.Check:
+		text = who + " checked"
+	case poker.Call:
+		text = fmt.Sprintf("%s called **%d**", who, m.Amount)
+	case poker.Bet:
+		text = fmt.Sprintf("%s bet **%d**", who, m.Amount)
+	case poker.Raise:
+		text = fmt.Sprintf("%s raised to **%d**", who, m.Amount)
+	}
+	if m.AllIn {
+		text += fmt.Sprintf(" and %s all in", is)
 	}
 	return text
 }
 
-func (t *pokerTable) tableText() string {
-	g := t.game
-	var b strings.Builder
-	if len(g.Board) > 0 {
-		fmt.Fprintf(&b, "### %s\n", pokerCards(g.Board...))
+func (t *pokerTable) winnerText(viewer int, r *poker.Result) string {
+	if r.Won[0] > 0 && r.Won[1] > 0 {
+		return fmt.Sprintf("the pot of **%d** was split", r.Won[0]+r.Won[1])
 	}
-	fmt.Fprintf(&b, "**Pot %d** · %s\n", g.Pot(), pokerStreets[g.Street])
-	for seat, s := range g.Seats {
-		fmt.Fprintf(&b, "\n<@%s> · ", t.players[seat])
-		if s.Stack == 0 {
-			b.WriteString("**all in**")
-		} else {
-			fmt.Fprintf(&b, "**%d** chips", s.Stack)
-		}
-		if s.Bet > 0 {
-			fmt.Fprintf(&b, " · bet %d", s.Bet)
-		}
-		if seat == g.Button {
-			b.WriteString(" · dealer")
-		}
+	w := pokerWinner(r)
+	if w == viewer {
+		return fmt.Sprintf("you won **%d**", r.Won[w])
 	}
-	return b.String()
+	return fmt.Sprintf("<@%s> won **%d**", t.players[w], r.Won[w])
 }
 
-func (t *pokerTable) footer() string {
-	g := t.game
-	small, big := g.Blinds()
-	text := fmt.Sprintf("-# Hand %d · Blinds %d/%d", g.Hands, small, big)
-	if g.Last != nil && len(g.Moves) > 0 {
-		text += " · Last hand: " + t.winnerText(g.Last)
+func (t *pokerTable) controls(seat int) []discordgo.MessageComponent {
+	concede := discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+		discordgo.Button{Label: "Concede", Style: discordgo.SecondaryButton, CustomID: t.customID("concede")},
+	}}
+	if t.game.ToAct != seat {
+		return []discordgo.MessageComponent{concede}
 	}
-	return text
-}
-
-func (t *pokerTable) handText(seat int) string {
-	cards := t.game.Seats[seat].Cards
-	return fmt.Sprintf("Your cards: %s · %s", pokerCards(cards[:]...), poker.Describe(cards, t.game.Board))
-}
-
-func (t *pokerTable) finalComponents() []discordgo.MessageComponent {
-	g := t.game
-	ending := fmt.Sprintf("<@%s> ran out of chips", t.players[1-g.Winner])
-	if t.conceded {
-		ending = fmt.Sprintf("<@%s> conceded", t.players[1-g.Winner])
-	}
-	head := fmt.Sprintf("## 🏆 <@%s> wins!\n-# %s on hand %d", t.players[g.Winner], ending, g.Hands)
-	if g.Last != nil && !t.conceded {
-		head += "\n" + t.resultText(g.Last)
-	}
-	if t.scores == nil {
-		scores := g.Scores()
-		t.scores = &scores
-	}
-	var rating strings.Builder
-	rating.WriteString("### How you played")
-	for seat, score := range t.scores {
-		fmt.Fprintf(&rating, "\n<@%s> · ", t.players[seat])
-		if score.Total == 0 {
-			rating.WriteString("no decisions to score")
-			continue
-		}
-		fmt.Fprintf(&rating, "**%d**/100 · %d of %d good decisions", (100*score.Good+score.Total/2)/score.Total, score.Good, score.Total)
-	}
-	rating.WriteString("\n-# Every call, fold, bet and raise, checked against what the other player really had")
-	return []discordgo.MessageComponent{pokerText(head), discordgo.Separator{}, pokerText(rating.String())}
+	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: t.actionButtons()}, concede}
 }
 
 func (t *pokerTable) actionButtons() []discordgo.MessageComponent {
@@ -755,50 +800,40 @@ func (t *pokerTable) actionButtons() []discordgo.MessageComponent {
 	}
 }
 
-func (t *pokerTable) moveText(m poker.Move) string {
-	who := "<@" + t.players[m.Seat] + ">"
-	var text string
-	switch m.Action {
-	case poker.Check:
-		text = who + " checked"
-	case poker.Call:
-		text = fmt.Sprintf("%s called **%d**", who, m.Amount)
-	case poker.Bet:
-		text = fmt.Sprintf("%s bet **%d**", who, m.Amount)
-	case poker.Raise:
-		text = fmt.Sprintf("%s raised to **%d**", who, m.Amount)
+// details is the table as text, shown under the line when the table can't be drawn.
+func (t *pokerTable) details(viewer int) string {
+	g := t.game
+	var b strings.Builder
+	if len(g.Board) > 0 {
+		fmt.Fprintf(&b, "Board %s\n", pokerCards(g.Board...))
 	}
-	if m.AllIn {
-		text += " and is all in"
+	fmt.Fprintf(&b, "Pot **%d**", g.Pot())
+	order := [2]int{0, 1}
+	if viewer >= 0 {
+		cards := g.Seats[viewer].Cards
+		fmt.Fprintf(&b, "\nYour cards %s, %s", pokerCards(cards[:]...), poker.Describe(cards, g.Board))
+		order = [2]int{viewer, 1 - viewer}
 	}
-	return text
-}
-
-func (t *pokerTable) resultText(r *poker.Result) string {
-	if !r.Showdown {
-		fold := r.Moves[len(r.Moves)-1]
-		return fmt.Sprintf("<@%s> folded, <@%s> won **%d**", t.players[fold.Seat], t.players[1-fold.Seat], r.Won[1-fold.Seat])
-	}
-	var outcome string
-	if r.Won[0] > 0 && r.Won[1] > 0 {
-		outcome = fmt.Sprintf("Split pot of **%d**, both with %s", r.Won[0]+r.Won[1], r.Best[0])
-	} else {
-		w := pokerWinner(r)
-		outcome = fmt.Sprintf("<@%s> won **%d** with %s", t.players[w], r.Won[w], r.Best[w])
-		if kicker := r.Best[w].Kicker(r.Best[1-w]); kicker != "" {
-			outcome += ", " + kicker
+	for _, s := range order {
+		fmt.Fprintf(&b, "\n<@%s> **%d** chips", t.players[s], g.Seats[s].Stack)
+		if bet := g.Seats[s].Bet; bet > 0 {
+			fmt.Fprintf(&b, " · bet %d", bet)
 		}
 	}
-	return fmt.Sprintf("%s\n-# <@%s> %s · <@%s> %s · board %s", outcome,
-		t.players[0], pokerCards(r.Cards[0][:]...), t.players[1], pokerCards(r.Cards[1][:]...), pokerCards(r.Board...))
+	small, big := g.Blinds()
+	fmt.Fprintf(&b, "\n-# Hand %d · Blinds %d/%d", g.Hands, small, big)
+	if g.BlindsRose() {
+		b.WriteString(", up this hand")
+	}
+	return b.String()
 }
 
-func (t *pokerTable) winnerText(r *poker.Result) string {
-	if r.Won[0] > 0 && r.Won[1] > 0 {
-		return fmt.Sprintf("split pot of %d", r.Won[0]+r.Won[1])
+func (t *pokerTable) scoresText(game *pokerGame) string {
+	var b strings.Builder
+	for seat, score := range poker.Tally(game.Judgments) {
+		fmt.Fprintf(&b, "<@%s> %d of %d good decisions\n", t.players[seat], score.Good, score.Total)
 	}
-	w := pokerWinner(r)
-	return fmt.Sprintf("<@%s> won %d", t.players[w], r.Won[w])
+	return strings.TrimSpace(b.String())
 }
 
 func pokerWinner(r *poker.Result) int {
@@ -828,49 +863,6 @@ func pokerModalValue(data discordgo.ModalSubmitInteractionData) string {
 	return ""
 }
 
-func pokerLeaderboard(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	ctx, cancel := context.WithTimeout(context.Background(), pokerDBTimeout)
-	defer cancel()
-	rows, err := database.Pool.Query(ctx, selectPokerLeaderboardSQL, pokerLeaderboardLen)
-	var standings []pokerStanding
-	if err == nil {
-		standings, err = pgx.CollectRows(rows, pgx.RowToStructByPos[pokerStanding])
-	}
-	if err != nil {
-		log.Println("Error loading poker leaderboard", err)
-		pokerReply(s, i, "Couldn't load the leaderboard, try again later.")
-		return
-	}
-
-	var content strings.Builder
-	content.WriteString("## Poker Leaderboard")
-	if len(standings) == 0 {
-		content.WriteString("\nNobody has finished a match yet.")
-	}
-	for rank, standing := range standings {
-		fmt.Fprintf(&content, "\n%d. <@%d> · **%d** won · %d lost", rank+1, standing.UserID, standing.Wins, standing.Losses)
-	}
-	err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{
-			Flags:           discordgo.MessageFlagsIsComponentsV2,
-			AllowedMentions: &discordgo.MessageAllowedMentions{},
-			Components:      []discordgo.MessageComponent{pokerText(content.String())},
-		},
-	})
-	if err != nil {
-		log.Println("Error responding to interaction", err)
-	}
-}
-
-func pokerSaveMatch(winner, loser string, hands int) {
-	ctx, cancel := context.WithTimeout(context.Background(), pokerDBTimeout)
-	defer cancel()
-	if _, err := database.Pool.Exec(ctx, insertPokerMatchSQL, winner, loser, hands, time.Now().UnixMilli()); err != nil {
-		log.Println("Error saving poker match", err)
-	}
-}
-
 func pokerReply(s *discordgo.Session, i *discordgo.InteractionCreate, format string, args ...any) {
 	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
@@ -886,7 +878,7 @@ func pokerReply(s *discordgo.Session, i *discordgo.InteractionCreate, format str
 }
 
 func pokerNotice(format string, args ...any) []discordgo.MessageComponent {
-	return []discordgo.MessageComponent{pokerText("## Poker challenge\n" + fmt.Sprintf(format, args...))}
+	return []discordgo.MessageComponent{pokerText(fmt.Sprintf(format, args...))}
 }
 
 func pokerCards(cards ...poker.Card) string {

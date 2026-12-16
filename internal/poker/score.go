@@ -12,17 +12,33 @@ type Score struct {
 	Good, Total int
 }
 
+// Judgment is one call, fold, bet or raise, held up against the other player's real cards. Chance is the
+// seat's chance of winning from there, and Price is the share of the pot a call costs.
+type Judgment struct {
+	Hand   int
+	Seat   int
+	Street Street
+	Action Action
+	Amount int
+	Chance float64
+	Price  float64
+	Folded bool
+	Good   bool
+}
+
 type decision struct {
 	hand        int
 	seat        int
+	street      Street
 	action      Action
+	amount      int
 	hole, other [2]Card
 	board       []Card
 	call, pot   int
 	folded      bool
 }
 
-func (g *Game) record(seat int, action Action) {
+func (g *Game) record(seat int, action Action, to int) {
 	s, o := g.Seats[seat], g.Seats[1-seat]
 	if n := len(g.decisions); action == Fold && n > 0 {
 		last := &g.decisions[n-1]
@@ -34,10 +50,23 @@ func (g *Game) record(seat int, action Action) {
 	if action == Check || action == Fold && call == 0 {
 		return
 	}
+	amount := call
+	switch action {
+	case Fold:
+		amount = 0
+	case Bet, Raise:
+		amount = to
+		action = Raise
+		if o.Bet == 0 {
+			action = Bet
+		}
+	}
 	g.decisions = append(g.decisions, decision{
 		hand:   g.Hands,
 		seat:   seat,
+		street: g.Street,
 		action: action,
+		amount: amount,
 		hole:   s.Cards,
 		other:  o.Cards,
 		board:  slices.Clone(g.Board),
@@ -46,30 +75,44 @@ func (g *Game) record(seat int, action Action) {
 	})
 }
 
-// Scores judges every call, fold, bet and raise against the cards the other player really held. A call is
+// Review judges every call, fold, bet and raise against the cards the other player really held. A call is
 // good when the chance of winning was worth the price of calling and a fold when it wasn't, and a bet or raise
 // is good when it was ahead or the other player folded to it.
-func (g *Game) Scores() [2]Score {
+func (g *Game) Review() []Judgment {
+	judgments := make([]Judgment, len(g.decisions))
+	for n, d := range g.decisions {
+		j := Judgment{
+			Hand:   d.hand,
+			Seat:   d.seat,
+			Street: d.street,
+			Action: d.action,
+			Amount: d.amount,
+			Chance: equity(d.hole, d.other, d.board),
+			Price:  float64(d.call) / float64(d.pot+d.call),
+			Folded: d.folded,
+		}
+		switch d.action {
+		case Fold:
+			j.Good = j.Chance < j.Price
+		case Call:
+			j.Good = j.Chance >= j.Price
+		default:
+			j.Good = j.Chance >= 0.5 || d.folded
+		}
+		judgments[n] = j
+	}
+	return judgments
+}
+
+func Tally(judgments []Judgment) [2]Score {
 	var scores [2]Score
-	for _, d := range g.decisions {
-		scores[d.seat].Total++
-		if d.good() {
-			scores[d.seat].Good++
+	for _, j := range judgments {
+		scores[j.Seat].Total++
+		if j.Good {
+			scores[j.Seat].Good++
 		}
 	}
 	return scores
-}
-
-func (d decision) good() bool {
-	chance := equity(d.hole, d.other, d.board)
-	price := float64(d.call) / float64(d.pot+d.call)
-	switch d.action {
-	case Fold:
-		return chance < price
-	case Call:
-		return chance >= price
-	}
-	return chance >= 0.5 || d.folded
 }
 
 // equity is how often hole beats other once the board is dealt out, counting a split as half. From the flop on

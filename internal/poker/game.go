@@ -6,8 +6,8 @@ import (
 )
 
 const (
-	StartingStack = 1000
-	HandsPerLevel = 6
+	StartingStack = 500
+	HandsPerLevel = 4
 )
 
 var blindLevels = [...][2]int{{10, 20}, {15, 30}, {25, 50}, {50, 100}, {75, 150}, {100, 200}, {150, 300}, {200, 400}, {300, 600}, {400, 800}, {500, 1000}}
@@ -53,12 +53,17 @@ type Seat struct {
 }
 
 type Result struct {
-	Board    []Card
-	Cards    [2][2]Card
-	Moves    []Move
-	Showdown bool
-	Best     [2]Hand
-	Won      [2]int
+	Number     int
+	Small, Big int
+	Button     int
+	Board      []Card
+	Cards      [2][2]Card
+	Moves      []Move
+	Showdown   bool
+	Best       [2]Hand `json:"-"`
+	Won        [2]int
+	// Stacks are what each seat had once the hand was paid out.
+	Stacks [2]int
 }
 
 type Options struct {
@@ -79,7 +84,9 @@ type Game struct {
 	ToAct  int
 	Moves  []Move
 	Last   *Result
-	Winner int
+	// History holds every finished hand, oldest first.
+	History []*Result
+	Winner  int
 
 	pot       int
 	minRaise  int
@@ -171,7 +178,7 @@ func (g *Game) Concede(seat int) {
 
 func (g *Game) act(action Action, to int) {
 	seat := g.ToAct
-	g.record(seat, action)
+	g.record(seat, action, to)
 	s, o := &g.Seats[seat], &g.Seats[1-seat]
 	m := Move{Seat: seat, Street: g.Street, Action: action}
 	switch action {
@@ -275,10 +282,15 @@ func (g *Game) showdown() {
 }
 
 func (g *Game) result() *Result {
+	small, big := g.Blinds()
 	return &Result{
-		Board: g.Board,
-		Cards: [2][2]Card{g.Seats[0].Cards, g.Seats[1].Cards},
-		Moves: g.Moves,
+		Number: g.Hands,
+		Small:  small,
+		Big:    big,
+		Button: g.Button,
+		Board:  g.Board,
+		Cards:  [2][2]Card{g.Seats[0].Cards, g.Seats[1].Cards},
+		Moves:  g.Moves,
 	}
 }
 
@@ -287,7 +299,9 @@ func (g *Game) finish(r *Result) {
 		g.Seats[i].Stack += won
 	}
 	g.pot = 0
+	r.Stacks = [2]int{g.Seats[0].Stack, g.Seats[1].Stack}
 	g.Last = r
+	g.History = append(g.History, r)
 	switch {
 	case g.Seats[0].Stack == 0:
 		g.Winner = 1

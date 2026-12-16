@@ -172,24 +172,24 @@ CREATE TABLE public.messages (
 
 
 --
--- Name: poker_matches; Type: TABLE; Schema: public; Owner: -
+-- Name: poker_games; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.poker_matches (
+CREATE TABLE public.poker_games (
     id bigint NOT NULL,
     winner_id bigint NOT NULL,
     loser_id bigint NOT NULL,
-    hands integer NOT NULL,
-    timestamp_ms bigint NOT NULL
+    ended_ms bigint NOT NULL,
+    game jsonb NOT NULL
 );
 
 
 --
--- Name: poker_matches_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: poker_games_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-ALTER TABLE public.poker_matches ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.poker_matches_id_seq
+ALTER TABLE public.poker_games ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.poker_games_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -281,11 +281,11 @@ ALTER TABLE ONLY public.messages
 
 
 --
--- Name: poker_matches poker_matches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: poker_games poker_games_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.poker_matches
-    ADD CONSTRAINT poker_matches_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.poker_games
+    ADD CONSTRAINT poker_games_pkey PRIMARY KEY (id);
 
 
 --

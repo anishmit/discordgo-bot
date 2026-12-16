@@ -2,9 +2,11 @@ package poker
 
 import (
 	"cmp"
+	"fmt"
 	"math/bits"
 	"math/rand/v2"
 	"slices"
+	"strings"
 )
 
 type Card uint8
@@ -40,6 +42,24 @@ func (c Card) String() string {
 // Face is the rank as printed on the card, like "10", and the suit's letter: s, h, d or c.
 func (c Card) Face() (rank, suit string) {
 	return rankSymbols[c.rank()], string("shdc"[c.suit()])
+}
+
+func (c Card) MarshalText() ([]byte, error) {
+	rank, suit := c.Face()
+	return []byte(rank + suit), nil
+}
+
+func (c *Card) UnmarshalText(text []byte) error {
+	if len(text) < 2 {
+		return fmt.Errorf("poker: bad card %q", text)
+	}
+	rank := slices.Index(rankSymbols[:], string(text[:len(text)-1]))
+	suit := strings.IndexByte("shdc", text[len(text)-1])
+	if rank < 0 || suit < 0 {
+		return fmt.Errorf("poker: bad card %q", text)
+	}
+	*c = newCard(rank, suit)
+	return nil
 }
 
 // Describe names what hole makes with the board, or before the flop what the two cards are, like "ace-king suited".

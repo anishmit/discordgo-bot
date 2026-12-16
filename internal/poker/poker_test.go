@@ -2,7 +2,9 @@ package poker
 
 import (
 	"cmp"
+	"encoding/json"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,6 +92,21 @@ func TestDescribe(t *testing.T) {
 	}
 	if rank, suit := parseCards(t, "Th")[0].Face(); rank != "10" || suit != "h" {
 		t.Errorf("Face() = %q, %q", rank, suit)
+	}
+}
+
+func TestCardJSON(t *testing.T) {
+	board := parseCards(t, "Th As 2c")
+	data, err := json.Marshal(board)
+	if err != nil || string(data) != `["10h","As","2c"]` {
+		t.Fatalf("marshaled %s, %v", data, err)
+	}
+	var back []Card
+	if err := json.Unmarshal(data, &back); err != nil || !slices.Equal(back, board) {
+		t.Fatalf("unmarshaled %v, %v", back, err)
+	}
+	if err := json.Unmarshal([]byte(`["1x"]`), &back); err == nil {
+		t.Fatal("a bad card should fail")
 	}
 }
 
@@ -229,11 +246,24 @@ func TestScores(t *testing.T) {
 	mustAct(t, g, 1, Call, 0)
 	mustAct(t, g, 1, Check, 0)
 	mustAct(t, g, 0, Check, 0)
-	mustAct(t, g, 1, Bet, 100)
+	mustAct(t, g, 1, Raise, 100)
 	mustAct(t, g, 0, Fold, 0)
 	// Aces raising was good and folding them was bad. Seven-two calling was bad, but its bluff got a fold.
-	if got := g.Scores(); got != [2]Score{{Good: 1, Total: 2}, {Good: 1, Total: 2}} {
+	review := g.Review()
+	if got := Tally(review); got != [2]Score{{Good: 1, Total: 2}, {Good: 1, Total: 2}} {
 		t.Fatalf("scores %+v", got)
+	}
+	if bluff := review[2]; bluff.Seat != 1 || bluff.Street != Turn || bluff.Action != Bet || bluff.Amount != 100 || !bluff.Folded || bluff.Chance > 0.1 {
+		t.Fatalf("the turn bluff %+v", bluff)
+	}
+	if raise := review[0]; raise.Action != Raise || raise.Amount != 60 {
+		t.Fatalf("the preflop raise %+v", raise)
+	}
+	if call := review[1]; call.Action != Call || call.Amount != 40 || call.Price < 0.33 || call.Price > 0.34 {
+		t.Fatalf("the preflop call %+v", call)
+	}
+	if len(g.History) != 1 || g.History[0].Number != 1 || g.History[0].Stacks != [2]int{940, 1060} || g.History[0].Big != 20 {
+		t.Fatalf("history %+v", *g.History[0])
 	}
 }
 
@@ -341,7 +371,7 @@ func TestRandomMatches(t *testing.T) {
 			t.Fatalf("the winner should have every chip: %+v", g.Seats)
 		}
 		if match%100 == 0 {
-			for _, score := range g.Scores() {
+			for _, score := range Tally(g.Review()) {
 				if score.Good < 0 || score.Good > score.Total {
 					t.Fatalf("score %+v", score)
 				}
