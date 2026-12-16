@@ -143,8 +143,8 @@ var globalCommands = []*discordgo.ApplicationCommand{
 		Options: []*discordgo.ApplicationCommandOption{
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
-				Name:        "challenge",
-				Description: "Challenge someone to a heads-up match",
+				Name:        "play",
+				Description: "Start a heads-up match against someone",
 				Options: []*discordgo.ApplicationCommandOption{
 					{
 						Type:        discordgo.ApplicationCommandOptionUser,

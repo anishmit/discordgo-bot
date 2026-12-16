@@ -66,7 +66,7 @@
   <h1>Poker</h1>
   <div class="tagline"><span><b>{{.Games}}</b> games</span><span><b>{{.Hands}}</b> hands</span></div>
   {{if not .Games}}
-  <div class="panel" style="margin-top:24px">No games yet. Challenge someone with <b>/poker challenge</b>.</div>
+  <div class="panel" style="margin-top:24px">No games yet. Start one with <b>/poker play</b>.</div>
   {{else}}
   <h2>Records</h2>
   <div class="highlights">{{range .Records}}{{template "highlight" .}}{{end}}</div>
