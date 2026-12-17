@@ -44,7 +44,8 @@ type View struct {
 	// began, Stacks what each has behind, and Bets what each has put in on this street.
 	Pot                 int
 	Start, Stacks, Bets [2]int
-	// Moves are the hand's moves so far, and Past the match's finished hands, oldest first.
+	// Moves are the hand's moves so far, and Past finished hands, oldest first: the match's, after any from the
+	// other player's earlier matches the bot remembers.
 	Moves []Move
 	Past  []Seen
 	Options
@@ -71,10 +72,25 @@ func (g *Game) View() View {
 	}
 	start := g.initial
 	for _, r := range g.History {
-		v.Past = append(v.Past, Seen{r.Button, r.Big, start, r.Moves})
+		v.Past = append(v.Past, SeenOf(r, start))
 		start = r.Stacks
 	}
 	return v
+}
+
+// SeenOf is a finished hand as either seat saw it, given the stacks it began with.
+func SeenOf(r *Result, start [2]int) Seen {
+	return Seen{r.Button, r.Big, start, r.Moves}
+}
+
+// Swapped is the hand with the seats the other way round.
+func (s Seen) Swapped() Seen {
+	moves := make([]Move, len(s.Moves))
+	for i, m := range s.Moves {
+		m.Seat = 1 - m.Seat
+		moves[i] = m
+	}
+	return Seen{1 - s.Button, s.Big, [2]int{s.Start[1], s.Start[0]}, moves}
 }
 
 // Decide picks the bot's move: an action and, for a bet or raise, the total to bet. rng supplies the chance in its
@@ -95,7 +111,7 @@ type bot struct {
 	chance float64
 }
 
-// rangeSamples is how many deals the hard bot's win chance against a range is counted over.
+// rangeSamples is how many deals the medium bot's win chance against a range is counted over.
 const rangeSamples = 1500
 
 func (b *bot) preflop() (Action, int) {
@@ -108,11 +124,11 @@ func (b *bot) preflop() (Action, int) {
 	}
 	switch b.level {
 	case Easy:
-		return b.easyPreflop(rank)
+		return b.easyPreflop(rank, raises)
 	case Medium:
 		return b.mediumPreflop(rank, raises)
 	}
-	return b.hardPreflop(rank, raises)
+	return b.solvedPreflop()
 }
 
 func (b *bot) postflop() (Action, int) {
@@ -122,53 +138,13 @@ func (b *bot) postflop() (Action, int) {
 	case Medium:
 		return b.mediumPostflop()
 	}
-	return b.hardPostflop()
+	return b.solvedPostflop()
 }
 
-// The easy bot plays almost every hand, calls whenever its win chance against a random hand comes near the pot
-// odds, bets only strong hands and never bluffs.
-func (b *bot) easyPreflop(rank float64) (Action, int) {
-	switch {
-	case len(b.Moves) == 0:
-		switch {
-		case rank <= 0.08:
-			return b.raise(3 * b.Big)
-		case rank <= b.near(0.85, 0.05):
-			return Call, 0
-		}
-		return Fold, 0
-	case b.Call == 0:
-		if rank <= 0.05 {
-			return b.raise(3 * b.Big)
-		}
-		return Check, 0
-	case rank <= 0.03:
-		return b.reraise(3)
-	case b.winChance() >= b.odds()-0.05:
-		return Call, 0
-	}
-	return Fold, 0
-}
-
-func (b *bot) easyPostflop() (Action, int) {
-	chance := b.winChance()
-	switch {
-	case b.Call == 0 && chance >= b.near(0.8, 0.03):
-		return b.bet(0.5)
-	case b.Call == 0:
-		return Check, 0
-	case chance >= 0.92 && b.sometimes(0.5):
-		return b.reraise(2.5)
-	case chance >= b.odds()-0.1:
-		return Call, 0
-	}
-	return Fold, 0
-}
-
-// The medium bot raises good starting hands and goes all in or folds when short. After the flop it calls when its
+// The easy bot raises good starting hands and goes all in or folds when short. After the flop it calls when its
 // win chance beats the pot odds, taking a little off that chance for every bet the other player has made, and
 // bluffs now and then.
-func (b *bot) mediumPreflop(rank float64, raises int) (Action, int) {
+func (b *bot) easyPreflop(rank float64, raises int) (Action, int) {
 	short := b.effective() <= 12
 	switch {
 	case len(b.Moves) == 0:
@@ -204,7 +180,7 @@ func (b *bot) mediumPreflop(rank float64, raises int) (Action, int) {
 	return Fold, 0
 }
 
-func (b *bot) mediumPostflop() (Action, int) {
+func (b *bot) easyPostflop() (Action, int) {
 	chance := b.winChance() - 0.07*float64(b.theirBets())
 	bluffs := 0.12
 	if len(b.Board) == 5 {
@@ -225,13 +201,13 @@ func (b *bot) mediumPostflop() (Action, int) {
 	return Fold, 0
 }
 
-// The hard bot starts from the push/fold Nash chart with 20 big blinds or less, going all in when that wins more
+// The medium bot starts from the push/fold Nash chart with 20 big blinds or less, going all in when that wins more
 // than folding against the hands that would call. Deeper, it raises most hands first, and against a raise it works
 // out its win chance against the hands the raise stands for, defending at least the minimum defense frequency. After
 // the flop it weighs every hand the other player could hold by how well it fits their moves, and plays its win
 // chance against that range: betting strong hands, calling when the chance beats the pot odds, and bluffing at a
 // steady rate. It adjusts all of it to how often the other player has folded, bet, gone all in and called so far.
-func (b *bot) hardPreflop(rank float64, raises int) (Action, int) {
+func (b *bot) mediumPreflop(rank float64, raises int) (Action, int) {
 	read := b.read()
 	chart, short := PushFoldOf(b.Hole, b.effective())
 	switch {
@@ -288,7 +264,7 @@ func (b *bot) hardPreflop(rank float64, raises int) (Action, int) {
 	return Fold, 0
 }
 
-func (b *bot) hardPostflop() (Action, int) {
+func (b *bot) mediumPostflop() (Action, int) {
 	read := b.read()
 	folds, aggression := guess(read.folds, 0.45, 4), guess(read.aggression, 0.3, 4)
 	chance := b.rangeChance(folds, aggression, guess(read.opens, 0.55, 4))
@@ -336,7 +312,7 @@ func (b *bot) hardPostflop() (Action, int) {
 	return Fold, 0
 }
 
-// bluffs is how often the hard bot bets a weak hand when nobody has bet: half the time on the flop after making the
+// bluffs is how often the medium bot bets a weak hand when nobody has bet: half the time on the flop after making the
 // last raise before it, as a continuation bet, and less often otherwise.
 func (b *bot) bluffs() float64 {
 	if len(b.Board) == 3 && b.raisedLast() {

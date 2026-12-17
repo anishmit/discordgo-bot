@@ -20,6 +20,8 @@ type Stats struct {
 	// AllInWon is Won with the luck taken out of all-ins: a hand whose chips all went in before the river counts
 	// as winning the share of the pot the player's chance was worth at that moment.
 	AllInWon float64
+	// Chips and AllInChips are Won and AllInWon in chips, for a single match.
+	Chips, AllInChips float64
 	// ShowdownWon and NoShowdownWon split Won by whether the hand reached showdown.
 	ShowdownWon, NoShowdownWon float64
 	// WonSquares and AllInSquares add up each hand's result squared, for how widely results vary.
@@ -29,12 +31,10 @@ type Stats struct {
 	ButtonWon, BlindWon         float64
 	ButtonSquares, BlindSquares float64
 
-	VPIP, PFR, Steal, Limp, FoldToSteal, CallSteal, ThreeBet, FoldToThreeBet Ratio
-	CBet, FoldToCBet, CheckRaise                                             Ratio
-	WTSD, WSD                                                                Ratio
-	// NashShove and NashCall count the push/fold decisions that matched the Nash chart, with the effective stack in
-	// it: the button shoving or folding first, and the big blind calling or folding against that shove.
-	NashShove, NashCall Ratio
+	VPIP, PFR, Steal, Limp, FoldToSteal, ThreeBet, FoldToThreeBet Ratio
+	CBet, FoldToCBet, CheckRaise                                  Ratio
+	// WTSD, WSD and WWSF are went to showdown, won money at showdown and won when saw flop.
+	WTSD, WSD, WWSF Ratio
 	// Bets, Raises, Calls and Folds count actions after the flop, where aggression is measured.
 	Bets, Raises, Calls, Folds int
 }
@@ -43,8 +43,10 @@ type Stats struct {
 func (s *Stats) Add(r *Result, seat int, start [2]int) {
 	s.Hands++
 	big := float64(r.Big)
-	won := float64(r.Stacks[seat]-start[seat]) / big
+	chips := float64(r.Stacks[seat] - start[seat])
+	won := chips / big
 	s.Won += won
+	s.Chips += chips
 	s.WonSquares += won * won
 	if seat == r.Button {
 		s.ButtonHands++
@@ -55,16 +57,17 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 		s.BlindWon += won
 		s.BlindSquares += won * won
 	}
-	s.judgePushFold(r, seat, start)
 	if r.Showdown {
 		s.ShowdownWon += won
 	} else {
 		s.NoShowdownWon += won
 	}
 	if all, ok := AllInOf(r); ok {
-		pot, chance := float64(r.Won[0]+r.Won[1])/big, all.Chances[seat]
-		won += chance*pot - float64(r.Won[seat])/big
+		luck := float64(r.Won[seat]) - all.Chances[seat]*float64(r.Won[0]+r.Won[1])
+		chips -= luck
+		won -= luck / big
 	}
+	s.AllInChips += chips
 	s.AllInWon += won
 	s.AllInSquares += won * won
 
@@ -100,7 +103,6 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 					s.Limp.count(m.Action == Call)
 				case raises == 2:
 					s.FoldToSteal.count(m.Action == Fold)
-					s.CallSteal.count(m.Action == Call)
 				}
 			}
 			switch {
@@ -161,30 +163,10 @@ func (s *Stats) Add(r *Result, seat int, start [2]int) {
 	}
 	if len(r.Board) >= 3 && !folded {
 		s.WTSD.count(r.Showdown)
+		s.WWSF.count(r.Won[seat] > 0)
 	}
 	if r.Showdown {
 		s.WSD.count(r.Won[seat] > 0)
-	}
-}
-
-// judgePushFold counts the player's push/fold decision in a hand against the Nash chart, if it had one: as the
-// button, shoving or folding first, and in the big blind, calling or folding against that shove.
-func (s *Stats) judgePushFold(r *Result, seat int, start [2]int) {
-	if len(r.Moves) == 0 {
-		return
-	}
-	effective := min(start[0], start[1])
-	chart, ok := PushFoldOf(r.Cards[seat], float64(effective)/float64(r.Big))
-	if !ok {
-		return
-	}
-	first := r.Moves[0]
-	shoved := first.Action == Raise && first.Amount == effective
-	switch {
-	case seat == r.Button && (shoved || first.Action == Fold):
-		s.NashShove.count(shoved == chart.Shove)
-	case seat != r.Button && shoved && len(r.Moves) > 1 && r.Moves[1].Action != Raise:
-		s.NashCall.count((r.Moves[1].Action == Call) == chart.Call)
 	}
 }
 

@@ -110,7 +110,6 @@
   .compare td:first-child { text-align: left; font-size: 15px; font-weight: 700; color: #949ba4; padding-left: 4px; }
   .compare .up { color: #3ccf7a; } .compare .down { color: #ff6b6e; }
   .dot.p0 { background: #5865f2; } .dot.p1 { background: #eb459e; }
-  .result .note { font-size: 13px; font-weight: 600; color: #80848e; }
   .result .last { margin: 14px 0 0; }
 </style>
 </head>
@@ -124,9 +123,9 @@
 
 {{define "last"}}<div class="last">
   <div class="row"><span class="label">Last hand</span>
-    {{if .Folder}}<span><b>{{.Folder}}</b> folded, <b>{{.Winner}}</b> won <b>{{.Won}}</b></span>
-    {{else if .Split}}<span>Split pot of <b>{{.Won}}</b>, both with {{.With}}</span>
-    {{else}}<span><b>{{.Winner}}</b> won <b>{{.Won}}</b> with {{.With}}</span>{{end}}
+    {{if .Folder}}<span><b>{{.Folder}}</b> folded, <b>{{.Winner}}</b> won the <b>{{.Won}}</b> pot</span>
+    {{else if .Split}}<span>Split the <b>{{.Won}}</b> pot, both with {{.With}}</span>
+    {{else}}<span><b>{{.Winner}}</b> won the <b>{{.Won}}</b> pot with {{.With}}</span>{{end}}
   </div>
   {{if not .Folder}}<div class="row">
     {{range .Players}}<span class="who">{{.Name}} {{range .Cards}}{{template "mini" .}}{{end}}</span>{{end}}
@@ -169,9 +168,8 @@
   </div>
   <table class="compare">
     <tr><th></th>{{range $seat, $name := .Names}}<th><span class="dot p{{$seat}}"></span>{{$name}}{{with index $.Badges $seat}} <span class="badge">{{.}}</span>{{end}}</th>{{end}}</tr>
-    {{range .Rows}}<tr><td>{{.Title}}</td>{{range .Values}}<td{{if gt .Sign 0}} class="up"{{else if lt .Sign 0}} class="down"{{end}}>{{.Text}}</td>{{end}}</tr>{{end}}
+    {{range .Rows}}<tr><td>{{.Name}}</td>{{range .Values}}<td{{if gt .Sign 0}} class="up"{{else if lt .Sign 0}} class="down"{{end}}>{{.Text}}</td>{{end}}</tr>{{end}}
   </table>
-  <div class="note">Results are in big blinds. "With all-ins at their odds" counts each hand where both players were all in before the last card as the pot times the chance of winning it.</div>
   {{with .Last}}{{template "last" .}}{{end}}
 </div>
 </body></html>{{end}}

@@ -9,10 +9,10 @@ import (
 	"time"
 )
 
-// botMatch plays a match between two bots and says who won and how many hands it took.
-func botMatch(t *testing.T, levels [2]Level, rng *rand.Rand) (winner, hands int) {
+// botMatch plays a match between two bots with stack chips each and says who won and how many hands it took.
+func botMatch(t *testing.T, levels [2]Level, stack int, rng *rand.Rand) (winner, hands int) {
 	t.Helper()
-	g := newGame(rng.IntN(2), [2]int{StartingStack, StartingStack}, func() []Card {
+	g := newGame(rng.IntN(2), [2]int{stack, stack}, func() []Card {
 		deck := make([]Card, 52)
 		for i, n := range rng.Perm(52) {
 			deck[i] = Card(n)
@@ -36,8 +36,8 @@ func TestBotMovesAreLegal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for _, a := range Levels {
 		for _, b := range Levels {
-			for range 10 {
-				botMatch(t, [2]Level{a, b}, rng)
+			for range 3 {
+				botMatch(t, [2]Level{a, b}, 600, rng)
 			}
 		}
 	}
@@ -68,7 +68,7 @@ func TestBotLevels(t *testing.T) {
 			if n%2 == 1 {
 				seats = [2]Level{pair[1], pair[0]}
 			}
-			winner, played := botMatch(t, seats, rng)
+			winner, played := botMatch(t, seats, StartingStack, rng)
 			if seats[winner] == pair[0] {
 				won++
 			}

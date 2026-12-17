@@ -6,11 +6,13 @@ import (
 )
 
 const (
-	StartingStack = 2000
-	HandsPerLevel = 4
+	StartingStack = 4000
+	HandsPerLevel = 20
 )
 
-var blindLevels = [...][2]int{{10, 20}, {15, 30}, {25, 50}, {50, 100}, {75, 150}, {100, 200}, {150, 300}, {200, 400}, {300, 600}, {400, 800}, {500, 1000}}
+// blindLevels start 200 big blinds deep and rise gently, since deep stacks and slow blinds leave the most to skill.
+var blindLevels = [...][2]int{{10, 20}, {15, 30}, {20, 40}, {25, 50}, {30, 60}, {40, 80}, {50, 100}, {60, 120}, {80, 160}, {100, 200},
+	{125, 250}, {150, 300}, {200, 400}, {250, 500}, {300, 600}, {400, 800}, {500, 1000}, {600, 1200}, {800, 1600}, {1000, 2000}}
 
 var (
 	ErrNotYourTurn = errors.New("it's not your turn")

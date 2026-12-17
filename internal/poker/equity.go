@@ -10,8 +10,10 @@ import (
 
 const (
 	equitySamples = 2000
-	// startingSamples is how many deals rank each kind of starting hand.
+	// startingSamples is how many deals rank each kind of starting hand, and headsUpSamples how many boards count
+	// two hands against each other before the flop, enough to land within about 0.3 points.
 	startingSamples = 20000
+	headsUpSamples  = 100000
 )
 
 // AllIn is a hand whose chips all went in before the river, and each seat's chance of winning at that moment.
@@ -46,10 +48,34 @@ func (t Tally) Share() float64 {
 	return (float64(t.Wins) + float64(t.Splits)/2) / float64(t.Deals)
 }
 
+var headsUp = struct {
+	sync.Mutex
+	tallies map[[4]Card]Tally
+}{tallies: map[[4]Card]Tally{}}
+
 // Versus counts how often hole beats other once the board is dealt out. From the flop on it deals every way the
 // board can finish, and before the flop it samples boards, seeded by the cards so a hand always gets the same
 // count.
 func Versus(hole, other [2]Card, board []Card) Tally {
+	if len(board) > 0 {
+		return versus(hole, other, board, equitySamples)
+	}
+	key := [4]Card{hole[0], hole[1], other[0], other[1]}
+	headsUp.Lock()
+	t, ok := headsUp.tallies[key]
+	headsUp.Unlock()
+	if ok {
+		return t
+	}
+	t = versus(hole, other, nil, headsUpSamples)
+	headsUp.Lock()
+	headsUp.tallies[key] = t
+	headsUp.tallies[[4]Card{other[0], other[1], hole[0], hole[1]}] = Tally{Wins: t.Deals - t.Wins - t.Splits, Splits: t.Splits, Deals: t.Deals, Sampled: true}
+	headsUp.Unlock()
+	return t
+}
+
+func versus(hole, other [2]Card, board []Card, samples int) Tally {
 	var used [52]bool
 	for _, c := range slices.Concat(hole[:], other[:], board) {
 		used[c] = true
@@ -93,7 +119,7 @@ func Versus(hole, other [2]Card, board []Card) Tally {
 		}
 	default:
 		tally.Sampled = true
-		for range equitySamples {
+		for range samples {
 			for k := range 5 - rest {
 				j := k + rng.IntN(len(deck)-k)
 				deck[k], deck[j] = deck[j], deck[k]

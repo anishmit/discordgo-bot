@@ -284,17 +284,17 @@ func TestStats(t *testing.T) {
 	r := func(did, could int) Ratio { return Ratio{did, could} }
 	want := [2]Stats{
 		{
-			Hands: 3, Won: -1, AllInWon: -1, NoShowdownWon: -1, WonSquares: 67, AllInSquares: 67,
+			Hands: 3, Won: -1, AllInWon: -1, Chips: -20, AllInChips: -20, NoShowdownWon: -1, WonSquares: 67, AllInSquares: 67,
 			ButtonHands: 2, BlindHands: 1, ButtonWon: -4, BlindWon: 3, ButtonSquares: 58, BlindSquares: 9,
-			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(1, 2), Steal: r(1, 2), FoldToSteal: r(0, 1), CallSteal: r(1, 1), Limp: r(1, 2),
-			CBet: r(1, 1), WTSD: r(0, 2),
+			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(1, 2), Steal: r(1, 2), FoldToSteal: r(0, 1), Limp: r(1, 2),
+			CBet: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2),
 			Bets: 2, Folds: 1,
 		},
 		{
-			Hands: 3, Won: 1, AllInWon: 1, NoShowdownWon: 1, WonSquares: 67, AllInSquares: 67,
+			Hands: 3, Won: 1, AllInWon: 1, Chips: 20, AllInChips: 20, NoShowdownWon: 1, WonSquares: 67, AllInSquares: 67,
 			ButtonHands: 1, BlindHands: 2, ButtonWon: -3, BlindWon: 4, ButtonSquares: 9, BlindSquares: 58,
-			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(0, 1), FoldToThreeBet: r(1, 1), Steal: r(1, 1), FoldToSteal: r(0, 1), CallSteal: r(1, 1), Limp: r(0, 1),
-			FoldToCBet: r(0, 1), CheckRaise: r(1, 1), WTSD: r(0, 2),
+			VPIP: r(3, 3), PFR: r(2, 3), ThreeBet: r(0, 1), FoldToThreeBet: r(1, 1), Steal: r(1, 1), FoldToSteal: r(0, 1), Limp: r(0, 1),
+			FoldToCBet: r(0, 1), CheckRaise: r(1, 1), WTSD: r(0, 2), WWSF: r(1, 2),
 			Raises: 1, Folds: 1,
 		},
 	}
@@ -391,13 +391,11 @@ func TestMoreStats(t *testing.T) {
 
 	stats := statsOf(g)
 	r := func(did, could int) Ratio { return Ratio{did, could} }
-	zero, one := stats[0], stats[1]
+	zero := stats[0]
 	for _, c := range []struct {
 		name      string
 		got, want Ratio
 	}{
-		{"big blind calls a raise", one.CallSteal, r(2, 2)},
-		{"big blind faces a raise twice and calls both", zero.CallSteal, r(2, 2)},
 		{"big blind never folds to a raise", zero.FoldToSteal, r(0, 2)},
 		{"button raises first", zero.Steal, r(2, 3)},
 		{"button calls first", zero.Limp, r(1, 3)},
@@ -410,27 +408,6 @@ func TestMoreStats(t *testing.T) {
 		t.Errorf("hands and winnings split by position: %+v", zero)
 	}
 
-	stacked := func(g *Game, starts ...[2]int) (stats [2]Stats) {
-		for n, h := range g.History {
-			for seat := range stats {
-				stats[seat].Add(h, seat, starts[n])
-			}
-		}
-		return stats
-	}
-	shove := stackedGame(t, 0, [2]int{150, 1850}, "As Ah Kd Kc 2h 7c 9s 3d 4h")
-	mustAct(t, shove, 0, Raise, 150)
-	mustAct(t, shove, 1, Call, 0)
-	if s := stacked(shove, [2]int{150, 1850}); s[0].NashShove != r(1, 1) || s[1].NashCall != r(1, 1) {
-		t.Errorf("at 7.5 big blinds the chart shoves aces and calls with kings: %+v %+v", s[0].NashShove, s[1].NashCall)
-	}
-	fold := stackedGame(t, 0, [2]int{200, 1800}, "As Ah Kd Kc 2h 7c 9s 3d 4h", "3c 2d Kd Kc 2h 7c 9s 3d 4h")
-	mustAct(t, fold, 0, Fold, 0)
-	mustAct(t, fold, 1, Raise, 60)
-	mustAct(t, fold, 0, Fold, 0)
-	if s := stacked(fold, [2]int{200, 1800}, [2]int{190, 1810}); s[0].NashShove != r(0, 1) || s[1].NashShove != r(0, 0) {
-		t.Errorf("folding aces at 10 big blinds misses the chart, and an open that isn't all in isn't push/fold: %+v %+v", s[0].NashShove, s[1].NashShove)
-	}
 }
 
 func TestStartingRank(t *testing.T) {
@@ -479,7 +456,7 @@ func TestAllIn(t *testing.T) {
 
 func TestEquity(t *testing.T) {
 	aces, kings := parseCards(t, "As Ad"), parseCards(t, "Kc Kh")
-	if e := Versus([2]Card(aces), [2]Card(kings), nil); !e.Sampled || e.Deals != equitySamples || e.Share() < 0.78 || e.Share() > 0.86 {
+	if e := Versus([2]Card(aces), [2]Card(kings), nil); !e.Sampled || e.Deals != headsUpSamples || e.Share() < 0.80 || e.Share() > 0.84 {
 		t.Fatalf("aces should beat kings about 82%% of the time before the flop from a sample, got %+v", e)
 	}
 
@@ -557,8 +534,8 @@ func TestBlindLevels(t *testing.T) {
 		mustAct(t, g, g.ToAct, Fold, 0)
 	}
 	g.Hands = 1000
-	if small, big := g.Blinds(); small != 500 || big != 1000 {
-		t.Fatalf("blinds should stop rising at 500/1000, got %d/%d", small, big)
+	if small, big := g.Blinds(); small != 1000 || big != 2000 {
+		t.Fatalf("blinds should stop rising at 1000/2000, got %d/%d", small, big)
 	}
 }
 
@@ -603,7 +580,7 @@ func TestRandomMatches(t *testing.T) {
 				t.Fatalf("winnings should cancel out: %+v %+v", stats[0], stats[1])
 			}
 			for _, s := range stats {
-				for _, r := range []Ratio{s.VPIP, s.PFR, s.Steal, s.Limp, s.FoldToSteal, s.CallSteal, s.ThreeBet, s.FoldToThreeBet, s.CBet, s.FoldToCBet, s.CheckRaise, s.WTSD, s.WSD, s.NashShove, s.NashCall} {
+				for _, r := range []Ratio{s.VPIP, s.PFR, s.Steal, s.Limp, s.FoldToSteal, s.ThreeBet, s.FoldToThreeBet, s.CBet, s.FoldToCBet, s.CheckRaise, s.WTSD, s.WSD, s.WWSF} {
 					if r.Did < 0 || r.Did > r.Could {
 						t.Fatalf("a stat happened more often than it could have: %+v", s)
 					}

@@ -92,16 +92,11 @@ type pokerResultView struct {
 }
 
 // pokerResultStats are the stats the end of a match compares.
-var pokerResultStats = []string{"Won", "All-in adj", "VPIP", "PFR", "AFq", "WTSD", "W$SD"}
+var pokerResultStats = []string{"All-in adj. chips", "VPIP", "PFR", "3-bet", "AF", "W$SD"}
 
 // pokerResultRows compares the players' stats at the end of a match.
 func pokerResultRows(game *pokerGame) []pokerCompareRow {
-	stats := pokerStatsOf(game)
-	var rows []pokerCompareRow
-	for _, m := range pokerPick(pokerGroups(false), pokerResultStats...) {
-		rows = append(rows, pokerCompareRow{m, [2]pokerValue{m.value(&stats[0]), m.value(&stats[1])}})
-	}
-	return rows
+	return pokerCompare(game, pokerResultStats...)
 }
 
 func pokerRender(name string, data any) ([]byte, error) {
@@ -223,7 +218,7 @@ func pokerTag(m poker.Move) (string, string) {
 	case poker.Bet:
 		return fmt.Sprintf("Bet %d", m.Amount), "raise"
 	}
-	return fmt.Sprintf("Raise %d", m.Amount), "raise"
+	return fmt.Sprintf("Raise to %d", m.Amount), "raise"
 }
 
 func (t *pokerTable) lastView(r *poker.Result) *pokerLastView {

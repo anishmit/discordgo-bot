@@ -86,11 +86,13 @@ type pokerTable struct {
 	bot *pokerBot
 }
 
-// pokerBot is the bot playing one seat of a match. Its moves come from the table, never from interactions.
+// pokerBot is the bot playing one seat of a match. Its moves come from the table, never from interactions. history
+// is the betting of the other player's latest hands from earlier matches, which the hard bot remembers.
 type pokerBot struct {
-	seat  int
-	level poker.Level
-	rng   *rand.Rand
+	seat    int
+	level   poker.Level
+	rng     *rand.Rand
+	history []poker.Seen
 }
 
 // A pokerView is a private message showing a player their table, reached through the webhook of one of their
@@ -222,10 +224,10 @@ func pokerChooseLevel(s *discordgo.Session, i *discordgo.InteractionCreate, star
 			AllowedMentions: &discordgo.MessageAllowedMentions{},
 			Components: []discordgo.MessageComponent{
 				pokerText("**Choose a difficulty**\n" +
-					"**Easy** · plays almost every hand and calls a lot, but never bluffs\n" +
-					"**Medium** · raises good hands, follows the pot odds and sometimes bluffs\n" +
-					"**Hard** · plays the Nash chart when short and adapts to how you play\n" +
-					pokerRules() + "\n-# Matches against me show on the site but don't count toward anyone's record."),
+					"**Easy** · raises good hands, calls by pot odds, bluffs now and then\n" +
+					"**Medium** · Nash push/fold when short, adapts to you\n" +
+					"**Hard** · game-theory solver, learns how you play\n" +
+					pokerRules() + "\n-# Bot matches don't count toward records."),
 				discordgo.ActionsRow{Components: buttons},
 			},
 		},
@@ -278,8 +280,23 @@ func pokerPlayBot(s *discordgo.Session, i *discordgo.InteractionCreate, name str
 	if t.respond(i, dealing) {
 		t.views[0], t.latest[0] = pokerView{via: i.Interaction, ref: "@original"}, i.Interaction
 	}
+	if level == poker.Hard {
+		go t.remember(starter.ID)
+	}
 	go t.post()
 	t.changed()
+}
+
+// remember loads how the player has played their latest hands for the bot, which picks it up from its next move.
+func (t *pokerTable) remember(player string) {
+	history, err := pokerHistoryOf(player, 1-t.bot.seat)
+	if err != nil {
+		log.Println("Error loading a poker player's history", err)
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.bot.history = history
 }
 
 // pokerTableCommand brings back each of a player's tables, after the results of any matches they missed the end of.
@@ -506,7 +523,7 @@ func (t *pokerTable) play(i *discordgo.InteractionCreate, seat int, action strin
 	var notice string
 	switch {
 	case seq != t.seq:
-		notice = "That didn't go through because the table changed."
+		notice = "The table changed, try again."
 	case seat != g.ToAct:
 		notice = "It's not your turn."
 	default:
@@ -620,26 +637,22 @@ func (t *pokerTable) changed() {
 		t.over = true
 		t.free()
 	case t.isBot(t.game.ToAct):
-		seq, wait := t.seq, pokerBotThink(t.bot.rng)
+		wait := pokerBotThink(t.bot.rng)
 		if len(t.game.Moves) == 0 && t.game.Last != nil {
 			wait += pokerBotPause
 		}
-		time.AfterFunc(wait, func() { t.botMove(seq) })
+		view := t.game.View()
+		view.Past = append(slices.Clone(t.bot.history), view.Past...)
+		go t.botMove(t.seq, view, rand.New(rand.NewPCG(t.bot.rng.Uint64(), t.bot.rng.Uint64())), time.Now().Add(wait))
 	}
 	t.signal()
 }
 
-// botMove makes the bot's move, unless the table changed while it was thinking. It decides without holding the
-// table, so the player's clicks never wait on it.
-func (t *pokerTable) botMove(seq int) {
-	t.mu.Lock()
-	if t.seq != seq || t.over {
-		t.mu.Unlock()
-		return
-	}
-	view, level, rng := t.game.View(), t.bot.level, rand.New(rand.NewPCG(t.bot.rng.Uint64(), t.bot.rng.Uint64()))
-	t.mu.Unlock()
-	action, to := poker.Decide(view, level, rng)
+// botMove works out the bot's move from view without holding the table, so the player's clicks never wait on it,
+// and makes it once the time it takes to think has passed, unless the table changed meanwhile.
+func (t *pokerTable) botMove(seq int, view poker.View, rng *rand.Rand, at time.Time) {
+	action, to := poker.Decide(view, t.bot.level, rng)
+	time.Sleep(time.Until(at))
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.seq != seq || t.over {
@@ -687,7 +700,7 @@ func (t *pokerTable) post() {
 		}
 		var prompt *pokerPrompt
 		if t.moved && !t.reachable(actor) && !t.isBot(actor) && t.prompts[actor] == "" {
-			prompt = &pokerPrompt{actor, fmt.Sprintf("<@%s>, it's your turn in your poker match against <@%s>.", t.players[actor], t.players[1-actor]), "Open table"}
+			prompt = &pokerPrompt{actor, fmt.Sprintf("<@%s>, it's your turn against <@%s>.", t.players[actor], t.players[1-actor]), "Open table"}
 		}
 		t.moved = false
 		t.mu.Unlock()
@@ -722,9 +735,6 @@ func (t *pokerTable) finish() {
 		if seat == game.Winner {
 			final.lines[seat] = "**You won the match!**"
 		}
-		if id > 0 && pokerSiteURL() != "" {
-			final.lines[seat] += "\n-# Match stats shows the math behind every move."
-		}
 	}
 
 	t.mu.Lock()
@@ -749,7 +759,7 @@ func (t *pokerTable) finish() {
 		}
 	}
 	for _, seat := range missed {
-		t.ask(pokerPrompt{seat, fmt.Sprintf("<@%s>, your poker match against <@%s> is over.", t.players[seat], t.players[1-seat]), "See result"})
+		t.ask(pokerPrompt{seat, fmt.Sprintf("<@%s>, your match against <@%s> is over.", t.players[seat], t.players[1-seat]), "See result"})
 	}
 	var wg sync.WaitGroup
 	for seat := range t.players {
@@ -1056,13 +1066,13 @@ func (t *pokerTable) moveText(viewer int, m poker.Move) string {
 
 func (t *pokerTable) winnerText(viewer int, r *poker.Result) string {
 	if r.Won[0] > 0 && r.Won[1] > 0 {
-		return fmt.Sprintf("the pot of **%d** was split", r.Won[0]+r.Won[1])
+		return fmt.Sprintf("split the **%d** pot", r.Won[0]+r.Won[1])
 	}
 	w := pokerWinner(r)
 	if w == viewer {
-		return fmt.Sprintf("you won **%d**", r.Won[w])
+		return fmt.Sprintf("you won the **%d** pot", r.Won[w])
 	}
-	return fmt.Sprintf("<@%s> won **%d**", t.players[w], r.Won[w])
+	return fmt.Sprintf("<@%s> won the **%d** pot", t.players[w], r.Won[w])
 }
 
 func (t *pokerTable) controls(seat int) []discordgo.MessageComponent {
@@ -1124,7 +1134,7 @@ func (t *pokerTable) details(seat int) string {
 func (t *pokerTable) statsText(game *pokerGame) string {
 	var lines []string
 	for _, row := range pokerResultRows(game) {
-		lines = append(lines, fmt.Sprintf("%s: <@%s> **%s** · <@%s> **%s**", row.Title, t.players[0], row.Values[0].Text, t.players[1], row.Values[1].Text))
+		lines = append(lines, fmt.Sprintf("%s: <@%s> **%s** · <@%s> **%s**", row.Name, t.players[0], row.Values[0].Text, t.players[1], row.Values[1].Text))
 	}
 	return strings.Join(lines, "\n")
 }
