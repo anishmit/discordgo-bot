@@ -44,9 +44,10 @@ var (
 
 	pokerTablesMu sync.Mutex
 	pokerTables   = map[string]*pokerTable{}
-	// pokerSeats holds the match each player is in, and pokerUnseen the finished match whose result they missed.
-	pokerSeats  = map[string]*pokerTable{}
-	pokerUnseen = map[string]*pokerTable{}
+	// pokerSeats holds the matches each player is in, and pokerUnseen the finished ones whose results they missed,
+	// oldest first.
+	pokerSeats  = map[string][]*pokerTable{}
+	pokerUnseen = map[string][]*pokerTable{}
 )
 
 // A pokerTable is one match, played on tables only each player can see. Something public goes out only when a
@@ -192,13 +193,10 @@ func pokerPlay(s *discordgo.Session, i *discordgo.InteractionCreate, opponent *d
 			game:    poker.NewGame(rand.IntN(2)),
 			started: time.Now(),
 		}
-		switch busy := pokerSit(t); busy {
-		case "":
+		if existing := pokerSit(t); existing != nil {
+			existing.already(i)
+		} else {
 			t.deal(i)
-		case starter.ID:
-			pokerReply(s, i, "You're already in a match.")
-		default:
-			pokerReply(s, i, "<@%s> is already in a match.", busy)
 		}
 	}
 }
@@ -206,10 +204,10 @@ func pokerPlay(s *discordgo.Session, i *discordgo.InteractionCreate, opponent *d
 // pokerChooseLevel asks the starter how well the bot should play. Picking a level deals the match.
 func pokerChooseLevel(s *discordgo.Session, i *discordgo.InteractionCreate, starter string) {
 	pokerTablesMu.Lock()
-	busy := pokerSeats[starter] != nil
+	existing := pokerMatchBetween(starter, s.State.User.ID)
 	pokerTablesMu.Unlock()
-	if busy {
-		pokerReply(s, i, "You're already in a match.")
+	if existing != nil {
+		existing.already(i)
 		return
 	}
 	styles := [...]discordgo.ButtonStyle{poker.Easy: discordgo.SuccessButton, poker.Medium: discordgo.PrimaryButton, poker.Hard: discordgo.DangerButton}
@@ -263,8 +261,8 @@ func pokerPlayBot(s *discordgo.Session, i *discordgo.InteractionCreate, name str
 		started: time.Now(),
 		bot:     &pokerBot{seat: 1, level: level, rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))},
 	}
-	if pokerSit(t) != "" {
-		pokerReply(s, i, "You're already in a match.")
+	if existing := pokerSit(t); existing != nil {
+		existing.already(i)
 		return
 	}
 	t.mu.Lock()
@@ -284,19 +282,39 @@ func pokerPlayBot(s *discordgo.Session, i *discordgo.InteractionCreate, name str
 	t.changed()
 }
 
-// pokerTableCommand brings back a player's table, or the result of a match they missed the end of.
+// pokerTableCommand brings back each of a player's tables, after the results of any matches they missed the end of.
+// The first fills the answer to the command, and the rest wait in private messages of their own, in order.
 func pokerTableCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	user := interactionUserID(i)
 	pokerTablesMu.Lock()
-	t := cmp.Or(pokerSeats[user], pokerUnseen[user])
+	tables := slices.Concat(pokerUnseen[user], pokerSeats[user])
 	pokerTablesMu.Unlock()
-	if t == nil {
+	if len(tables) == 0 {
 		pokerReply(s, i, "You're not in a poker match.")
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.open(i, slices.Index(t.players[:], user))
+	if !tables[0].think(i) {
+		return
+	}
+	for n, t := range tables {
+		seat := slices.Index(t.players[:], user)
+		view := pokerView{via: i.Interaction, ref: "@original"}
+		if n > 0 {
+			msg, err := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
+				Flags:           discordgo.MessageFlagsIsComponentsV2 | discordgo.MessageFlagsEphemeral,
+				Components:      []discordgo.MessageComponent{pokerText(fmt.Sprintf("Opening your match against <@%s>…", t.players[1-seat]))},
+				AllowedMentions: &discordgo.MessageAllowedMentions{},
+			})
+			if err != nil {
+				log.Println("Error sending poker table", err)
+				continue
+			}
+			view = pokerView{via: i.Interaction, ref: msg.ID, id: msg.ID}
+		}
+		t.mu.Lock()
+		t.fill(seat, view, i.Interaction)
+		t.mu.Unlock()
+	}
 }
 
 func pokerCanPost(s *discordgo.Session, channelID string) bool {
@@ -308,23 +326,55 @@ func pokerCanPost(s *discordgo.Session, channelID string) bool {
 	return err != nil || perms&need == need
 }
 
-// pokerSit seats both players at t, unless one of them is already in a match. The bot can play any number of
-// matches at once.
-func pokerSit(t *pokerTable) (busy string) {
+// pokerSit seats both players at t, or says which match they're already playing against each other. Anyone can play
+// any number of matches at once, one against each opponent, and the bot isn't seated, so it plays everyone who asks.
+func pokerSit(t *pokerTable) *pokerTable {
 	pokerTablesMu.Lock()
 	defer pokerTablesMu.Unlock()
-	for seat, player := range t.players {
-		if !t.isBot(seat) && pokerSeats[player] != nil {
-			return player
-		}
+	if existing := pokerMatchBetween(t.players[0], t.players[1]); existing != nil {
+		return existing
 	}
 	for seat, player := range t.players {
 		if !t.isBot(seat) {
-			pokerSeats[player] = t
+			pokerSeats[player] = append(pokerSeats[player], t)
 		}
 	}
 	pokerTables[t.id] = t
-	return ""
+	return nil
+}
+
+// pokerMatchBetween is the match player is in against opponent, if there is one. pokerTablesMu must be held.
+func pokerMatchBetween(player, opponent string) *pokerTable {
+	for _, t := range pokerSeats[player] {
+		if slices.Contains(t.players[:], opponent) {
+			return t
+		}
+	}
+	return nil
+}
+
+// pokerForget takes t off a player's list in m. pokerTablesMu must be held.
+func pokerForget(m map[string][]*pokerTable, player string, t *pokerTable) {
+	if rest := slices.DeleteFunc(m[player], func(o *pokerTable) bool { return o == t }); len(rest) > 0 {
+		m[player] = rest
+	} else {
+		delete(m, player)
+	}
+}
+
+// already answers a player who tried to start another match against their opponent in this one.
+func (t *pokerTable) already(i *discordgo.InteractionCreate) {
+	opponent := 1 - slices.Index(t.players[:], interactionUserID(i))
+	who := fmt.Sprintf("<@%s>", t.players[opponent])
+	if t.isBot(opponent) {
+		who = "me"
+	}
+	t.privately(i, []discordgo.MessageComponent{
+		pokerText("You're already in a match against " + who + "."),
+		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+			discordgo.Button{Label: "Open table", Style: discordgo.PrimaryButton, CustomID: t.customID("open")},
+		}},
+	})
 }
 
 func (t *pokerTable) isBot(seat int) bool {
@@ -406,33 +456,36 @@ func pokerHandle(s *discordgo.Session, i *discordgo.InteractionCreate, customID,
 // open answers a player privately with their table, replacing the one they had, or with the result once the
 // match is over.
 func (t *pokerTable) open(i *discordgo.InteractionCreate, seat int) {
-	if !t.think(i) {
-		return
+	if t.think(i) {
+		t.fill(seat, pokerView{via: i.Interaction, ref: "@original"}, i.Interaction)
 	}
+}
+
+// fill puts a player's table in view, a private message waiting for it, in place of the one they had, or the result
+// once the match is over. latest is the interaction that made view.
+func (t *pokerTable) fill(seat int, view pokerView, latest *discordgo.Interaction) {
 	t.unprompt(seat)
 	if t.final != nil {
-		t.reveal(i, seat)
+		t.reveal(seat, view)
 		return
 	}
 	old := t.views[seat]
-	t.views[seat], t.latest[seat], t.dirty[seat] = pokerView{via: i.Interaction, ref: "@original"}, i.Interaction, true
+	t.views[seat], t.latest[seat], t.dirty[seat] = view, latest, true
 	go t.remove(old)
 	t.signal()
 }
 
-// reveal fills an answer with the end of the match.
-func (t *pokerTable) reveal(i *discordgo.InteractionCreate, seat int) {
+// reveal fills view with the end of the match.
+func (t *pokerTable) reveal(seat int, view pokerView) {
 	components, files := t.final.message(seat)
-	go t.edit(pokerView{via: i.Interaction, ref: "@original"}, components, files...)
+	go t.edit(view, components, files...)
 	if !t.unseen[seat] {
 		return
 	}
 	t.unseen[seat] = false
 	if t.unseen[1-seat] {
 		pokerTablesMu.Lock()
-		if pokerUnseen[t.players[seat]] == t {
-			delete(pokerUnseen, t.players[seat])
-		}
+		pokerForget(pokerUnseen, t.players[seat], t)
 		pokerTablesMu.Unlock()
 		return
 	}
@@ -683,7 +736,7 @@ func (t *pokerTable) finish() {
 			missed = append(missed, seat)
 			t.unseen[seat] = true
 			pokerTablesMu.Lock()
-			pokerUnseen[player] = t
+			pokerUnseen[player] = append(pokerUnseen[player], t)
 			pokerTablesMu.Unlock()
 		}
 	}
@@ -860,14 +913,12 @@ func pokerExpired(i *discordgo.Interaction) bool {
 	return err != nil || time.Since(created) > pokerTokenLife
 }
 
-// free lets the players start other matches.
+// free lets the players start another match against each other.
 func (t *pokerTable) free() {
 	pokerTablesMu.Lock()
 	defer pokerTablesMu.Unlock()
 	for _, player := range t.players {
-		if pokerSeats[player] == t {
-			delete(pokerSeats, player)
-		}
+		pokerForget(pokerSeats, player, t)
 	}
 }
 
@@ -877,9 +928,7 @@ func (t *pokerTable) retire() {
 	defer pokerTablesMu.Unlock()
 	delete(pokerTables, t.id)
 	for _, player := range t.players {
-		if pokerUnseen[player] == t {
-			delete(pokerUnseen, player)
-		}
+		pokerForget(pokerUnseen, player, t)
 	}
 }
 

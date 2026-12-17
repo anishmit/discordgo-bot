@@ -54,11 +54,6 @@ var globalCommands = []*discordgo.ApplicationCommand{
 			},
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
-				Name:        "table",
-				Description: "Bring back your poker table if it went away",
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionSubCommand,
 				Name:        "leaderboard",
 				Description: "Get LaTeX leaderboard",
 			},
@@ -162,7 +157,7 @@ var globalCommands = []*discordgo.ApplicationCommand{
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
 				Name:        "table",
-				Description: "Bring back your poker table if it went away",
+				Description: "Bring back your poker tables if they went away",
 			},
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
