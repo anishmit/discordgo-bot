@@ -31,6 +31,11 @@ const (
 	pokerAskWait = 1500 * time.Millisecond
 )
 
+// pokerBotThink is how long the bot takes over a move, so the player sees each move before the next.
+var pokerBotThink = func(r *rand.Rand) time.Duration {
+	return time.Second + time.Duration(r.Int64N(int64(time.Second)))
+}
+
 var (
 	pokerStreets = [...]string{"Preflop", "Flop", "Turn", "River"}
 
@@ -73,6 +78,15 @@ type pokerTable struct {
 	started  time.Time
 	conceded bool
 	over     bool
+	// bot is the bot's seat, when someone plays against it.
+	bot *pokerBot
+}
+
+// pokerBot is the bot playing one seat of a match. Its moves come from the table, never from interactions.
+type pokerBot struct {
+	seat  int
+	level poker.Level
+	rng   *rand.Rand
 }
 
 // A pokerView is a private message showing a player their table, reached through the webhook of one of their
@@ -157,10 +171,12 @@ func pokerPlay(s *discordgo.Session, i *discordgo.InteractionCreate, opponent *d
 	switch {
 	case opponent.ID == starter.ID:
 		pokerReply(s, i, "You can't play against yourself.")
-	case opponent.Bot:
-		pokerReply(s, i, "Bots can't play.")
+	case opponent.Bot && opponent.ID != s.State.User.ID:
+		pokerReply(s, i, "That bot can't play. Pick me to play against a bot.")
 	case !pokerCanPost(s, i.ChannelID):
 		pokerReply(s, i, "I need permission to send messages here to deal the game.")
+	case opponent.ID == s.State.User.ID:
+		pokerChooseLevel(s, i, starter.ID)
 	default:
 		t := &pokerTable{
 			id:      i.ID,
@@ -182,6 +198,87 @@ func pokerPlay(s *discordgo.Session, i *discordgo.InteractionCreate, opponent *d
 			pokerReply(s, i, "<@%s> is already in a match.", busy)
 		}
 	}
+}
+
+// pokerChooseLevel asks the starter how well the bot should play. Picking a level deals the match.
+func pokerChooseLevel(s *discordgo.Session, i *discordgo.InteractionCreate, starter string) {
+	pokerTablesMu.Lock()
+	busy := pokerSeats[starter] != nil
+	pokerTablesMu.Unlock()
+	if busy {
+		pokerReply(s, i, "You're already in a match.")
+		return
+	}
+	styles := [...]discordgo.ButtonStyle{poker.Easy: discordgo.SuccessButton, poker.Medium: discordgo.PrimaryButton, poker.Hard: discordgo.DangerButton}
+	var buttons []discordgo.MessageComponent
+	for _, level := range poker.Levels {
+		buttons = append(buttons, discordgo.Button{Label: pokerCapitalize(level.String()), Style: styles[level], CustomID: pokerPrefix + ":bot:" + level.String()})
+	}
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Flags:           discordgo.MessageFlagsIsComponentsV2 | discordgo.MessageFlagsEphemeral,
+			AllowedMentions: &discordgo.MessageAllowedMentions{},
+			Components: []discordgo.MessageComponent{
+				pokerText("**Choose a difficulty**\n" +
+					"**Easy** · plays almost every hand and calls a lot, but never bluffs\n" +
+					"**Medium** · raises good hands, follows the pot odds and sometimes bluffs\n" +
+					"**Hard** · plays the Nash chart when short and adapts to how you play\n" +
+					pokerRules() + "\n-# Matches against me show on the site but don't count toward anyone's record."),
+				discordgo.ActionsRow{Components: buttons},
+			},
+		},
+	})
+	if err != nil {
+		log.Println("Error responding to interaction", err)
+	}
+}
+
+// pokerPlayBot deals a match against the bot at the level the starter picked, and the question becomes their table.
+func pokerPlayBot(s *discordgo.Session, i *discordgo.InteractionCreate, name string) {
+	level, ok := poker.LevelNamed(name)
+	if !ok {
+		return
+	}
+	starter, starterNick := i.User, ""
+	if i.Member != nil {
+		starter, starterNick = i.Member.User, i.Member.Nick
+	}
+	me, myNick := s.State.User, ""
+	if member, err := s.State.Member(i.GuildID, me.ID); err == nil {
+		myNick = member.Nick
+	}
+	t := &pokerTable{
+		id:      i.ID,
+		s:       s,
+		channel: i.ChannelID,
+		players: [2]string{starter.ID, me.ID},
+		names:   [2]string{cmp.Or(starterNick, starter.DisplayName()), cmp.Or(myNick, me.DisplayName())},
+		avatars: [2]string{starter.AvatarURL("128"), me.AvatarURL("128")},
+		posts:   make(chan struct{}, 1),
+		game:    poker.NewGame(rand.IntN(2)),
+		started: time.Now(),
+		bot:     &pokerBot{seat: 1, level: level, rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))},
+	}
+	if pokerSit(t) != "" {
+		pokerReply(s, i, "You're already in a match.")
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	dealing := &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseUpdateMessage,
+		Data: &discordgo.InteractionResponseData{
+			Flags:           discordgo.MessageFlagsIsComponentsV2,
+			AllowedMentions: &discordgo.MessageAllowedMentions{},
+			Components:      []discordgo.MessageComponent{pokerText(fmt.Sprintf("Dealing a match against me on **%s**…", pokerCapitalize(level.String())))},
+		},
+	}
+	if t.respond(i, dealing) {
+		t.views[0], t.latest[0] = pokerView{via: i.Interaction, ref: "@original"}, i.Interaction
+	}
+	go t.post()
+	t.changed()
 }
 
 // pokerTableCommand brings back a player's table, or the result of a match they missed the end of.
@@ -208,20 +305,27 @@ func pokerCanPost(s *discordgo.Session, channelID string) bool {
 	return err != nil || perms&need == need
 }
 
-// pokerSit seats both players at t, unless one of them is already in a match.
+// pokerSit seats both players at t, unless one of them is already in a match. The bot can play any number of
+// matches at once.
 func pokerSit(t *pokerTable) (busy string) {
 	pokerTablesMu.Lock()
 	defer pokerTablesMu.Unlock()
-	for _, player := range t.players {
-		if pokerSeats[player] != nil {
+	for seat, player := range t.players {
+		if !t.isBot(seat) && pokerSeats[player] != nil {
 			return player
 		}
 	}
-	for _, player := range t.players {
-		pokerSeats[player] = t
+	for seat, player := range t.players {
+		if !t.isBot(seat) {
+			pokerSeats[player] = t
+		}
 	}
 	pokerTables[t.id] = t
 	return ""
+}
+
+func (t *pokerTable) isBot(seat int) bool {
+	return t.bot != nil && t.bot.seat == seat
 }
 
 // deal starts the match. The opponent is asked to open their table, and then the starter's table is the answer to
@@ -257,6 +361,10 @@ func pokerModalHandler(s *discordgo.Session, i *discordgo.InteractionCreate) {
 func pokerHandle(s *discordgo.Session, i *discordgo.InteractionCreate, customID, amount string) {
 	parts := strings.Split(customID, ":")
 	if len(parts) < 3 {
+		return
+	}
+	if parts[1] == "bot" {
+		pokerPlayBot(s, i, parts[2])
 		return
 	}
 	pokerTablesMu.Lock()
@@ -451,11 +559,45 @@ func (t *pokerTable) concede(i *discordgo.InteractionCreate, seat int) {
 func (t *pokerTable) changed() {
 	t.seq++
 	t.dirty, t.moved = [2]bool{true, true}, true
-	if t.game.Over() {
+	switch {
+	case t.game.Over():
 		t.over = true
 		t.free()
+	case t.isBot(t.game.ToAct):
+		seq := t.seq
+		time.AfterFunc(pokerBotThink(t.bot.rng), func() { t.botMove(seq) })
 	}
 	t.signal()
+}
+
+// botMove makes the bot's move, unless the table changed while it was thinking. It decides without holding the
+// table, so the player's clicks never wait on it.
+func (t *pokerTable) botMove(seq int) {
+	t.mu.Lock()
+	if t.seq != seq || t.over {
+		t.mu.Unlock()
+		return
+	}
+	view, level, rng := t.game.View(), t.bot.level, rand.New(rand.NewPCG(t.bot.rng.Uint64(), t.bot.rng.Uint64()))
+	t.mu.Unlock()
+	action, to := poker.Decide(view, level, rng)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.seq != seq || t.over {
+		return
+	}
+	if err := t.game.Act(t.bot.seat, action, to); err != nil {
+		log.Println("Error making the poker bot's move", err)
+		action = poker.Fold
+		if t.game.Options().Call == 0 {
+			action = poker.Check
+		}
+		if err := t.game.Act(t.bot.seat, action, 0); err != nil {
+			log.Println("Error making the poker bot's move", err)
+			return
+		}
+	}
+	t.changed()
 }
 
 func (t *pokerTable) signal() {
@@ -485,7 +627,7 @@ func (t *pokerTable) post() {
 			t.dirty[seat], t.notices[seat] = false, ""
 		}
 		var prompt *pokerPrompt
-		if t.moved && !t.reachable(actor) && t.prompts[actor] == "" {
+		if t.moved && !t.reachable(actor) && !t.isBot(actor) && t.prompts[actor] == "" {
 			prompt = &pokerPrompt{actor, fmt.Sprintf("<@%s>, it's your turn in your poker match against <@%s>.", t.players[actor], t.players[1-actor]), "Open table"}
 		}
 		t.moved = false
@@ -531,7 +673,7 @@ func (t *pokerTable) finish() {
 	views, latest, prompts := t.views, t.latest, t.prompts
 	var missed []int
 	for seat, player := range t.players {
-		if !t.reachable(seat) {
+		if !t.reachable(seat) && !t.isBot(seat) {
 			missed = append(missed, seat)
 			t.unseen[seat] = true
 			pokerTablesMu.Lock()
@@ -552,7 +694,7 @@ func (t *pokerTable) finish() {
 	}
 	var wg sync.WaitGroup
 	for seat := range t.players {
-		if !slices.Contains(missed, seat) {
+		if !slices.Contains(missed, seat) && !t.isBot(seat) {
 			components, files := final.message(seat)
 			wg.Go(func() { t.show(seat, views[seat], latest[seat], components, files) })
 		}

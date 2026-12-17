@@ -37,6 +37,7 @@
   .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; white-space: nowrap; }
   .pill.won { background: rgba(35,165,90,.18); color: #3ccf7a; } .pill.lost { background: rgba(242,63,67,.16); color: #ff6b6e; }
   .pill.quiet { background: #2b2d31; color: #b5bac1; }
+  .pill.bot { background: rgba(240,178,50,.16); color: #f0b232; margin-left: 6px; vertical-align: 1px; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th { text-align: left; font-size: 12px; font-weight: 800; color: #b5bac1; padding: 8px 10px; vertical-align: bottom; }
@@ -130,6 +131,8 @@
 </body>
 </html>{{end}}
 
+{{define "level"}}{{with .Level}}<span class="pill bot">{{.}}</span>{{end}}{{end}}
+
 {{define "nav"}}<nav><a class="brand" href="/poker">♠ Poker</a>{{with .}}<span class="crumb name">/ {{.}}</span>{{end}}<a class="navlink" href="/poker/guide">How it works</a></nav>{{end}}
 
 {{define "plot"}}<div class="plot">
@@ -157,20 +160,21 @@
   <h1>Leaderboard</h1>
   <p class="muted lead">Heads-up Texas hold'em played on Discord. New to poker? <a href="/poker/guide">How it works</a> covers the rules and every formula on this site. Hover or tap anything underlined to see what it means.</p>
   <div class="totals">
-    <div class="tip" tabindex="0" data-tip="Matches finished. A match ends when one player has every chip."><b>{{.Games}}</b><span>matches</span></div>
+    <div class="tip" tabindex="0" data-tip="Matches finished, against the bot too. A match ends when one player has every chip."><b>{{.Games}}</b><span>matches</span></div>
     <div class="tip" tabindex="0" data-tip="Hands dealt across every match. A hand is one round of cards and betting."><b>{{.Hands}}</b><span>hands</span></div>
-    <div class="tip" tabindex="0" data-tip="People who have finished at least one match."><b>{{len .Players}}</b><span>players</span></div>
+    <div class="tip" tabindex="0" data-tip="People who have finished at least one match."><b>{{.People}}</b><span>players</span></div>
   </div>
 
   {{if not .Games}}
   <div class="panel" style="margin-top:28px">No matches yet. Start one in Discord with <b>/poker play</b>.</div>
   {{else}}
-  <h2>Players</h2>
+  <h2><span class="tip" tabindex="0" data-tip="Records and stats count matches between people. Matches against the bot are in the list below but don't count.">Players</span></h2>
+  {{if not .Players}}<div class="panel">No matches between people yet. Matches against the bot don't count here.</div>{{else}}
   <div class="panel flush scroll">
     <table class="board">
       <thead><tr>
         <th class="sticky"><span class="tip" tabindex="0" data-tip="Ranked by matches won, then fewest lost, then big blinds won.">Player</span></th>
-        <th class="num"><span class="tip" tabindex="0" data-tip="Matches won–lost. Hover a record for the share won and its 95% interval.">Matches</span></th>
+        <th class="num"><span class="tip" tabindex="0" data-tip="Matches won–lost against other people. Hover a record for the share won and its 95% interval.">Matches</span></th>
         <th class="num"><span class="tip" tabindex="0" data-tip="Hands played across all their matches.">Hands</span></th>
         {{range .Columns}}<th class="num stat"><span class="tip" tabindex="0" data-tip="{{.About}}">{{.Title}}</span></th>{{end}}
       </tr></thead>
@@ -186,13 +190,14 @@
       </tbody>
     </table>
   </div>
+  {{end}}
 
   <h2>Matches</h2>
   <div class="panel flush rows">
     {{range .Recent}}
     <a class="row" href="/poker/games/{{.ID}}">
       <img class="avatar" src="{{.Winner.Avatar}}" alt="">
-      <div class="grow"><div class="name"><b>{{.Winner.Name}}</b> beat <b>{{.Loser.Name}}</b></div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · <span class="tip" tabindex="0" data-tip="The loser gave up before running out of chips.">conceded</span>{{end}}</div></div>
+      <div class="grow"><div class="name"><b>{{.Winner.Name}}</b>{{template "level" .Winner}} beat <b>{{.Loser.Name}}</b>{{template "level" .Loser}}</div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · <span class="tip" tabindex="0" data-tip="The loser gave up before running out of chips.">conceded</span>{{end}}</div></div>
       <span class="chev">›</span>
     </a>
     {{end}}
@@ -232,27 +237,32 @@
     <img class="avatar big" src="{{.Player.Avatar}}" alt="">
     <div style="min-width:0">
       <h1 class="name">{{.Player.Name}}</h1>
-      <div class="muted" style="font-weight:600;margin-top:4px"><span class="tip" tabindex="0" data-tip="{{.Matches.Tip}}">matches <b>{{.Matches.Text}}</b></span> · <span class="tip" tabindex="0" data-tip="Hands dealt to them across every match.">{{.Hands}} hands</span></div>
+      <div class="muted" style="font-weight:600;margin-top:4px">{{if .People}}<span class="tip" tabindex="0" data-tip="{{.Matches.Tip}}">matches <b>{{.Matches.Text}}</b></span> · <span class="tip" tabindex="0" data-tip="Hands dealt to them in matches against other people.">{{.Hands}} hands</span>{{end}}{{if and .People .Practice}} · {{end}}{{with .Practice}}<span class="tip" tabindex="0" data-tip="Matches against the bot are listed below but don't count toward the record or the stats.">{{.}} against the bot</span>{{end}}</div>
     </div>
   </header>
 
+  {{if not .Hands}}<div class="panel" style="margin-top:28px">No hands against other people yet. Stats count matches between people, not matches against the bot.</div>{{end}}
+
   {{range .Key}}<h2>{{.Name}}</h2>{{template "tiles" .}}{{end}}
 
-  <h2><span class="tip" tabindex="0" data-tip="Running totals in big blinds, hand by hand across every match in order. The horizontal axis counts hands.">Winnings over time</span></h2>
+  {{if .Hands}}
+  <h2><span class="tip" tabindex="0" data-tip="Running totals in big blinds, hand by hand across their matches against other people, in order. The horizontal axis counts hands.">Winnings over time</span></h2>
   <div class="panel">{{template "plot" .Chart}}</div>
+  {{end}}
 
   <h2>Matches</h2>
   <div class="panel flush rows">
     {{range .Played}}
     <a class="row" href="/poker/games/{{.ID}}">
       <img class="avatar" src="{{.Opponent.Avatar}}" alt="">
-      <div class="grow"><div class="name">vs <b>{{.Opponent.Name}}</b></div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · conceded{{end}}</div></div>
+      <div class="grow"><div class="name">vs <b>{{.Opponent.Name}}</b>{{template "level" .Opponent}}</div><div class="muted small">{{.When}} · {{.Hands}} hands{{if .Conceded}} · conceded{{end}}</div></div>
       {{if .Won}}<span class="pill won">Won</span>{{else}}<span class="pill lost">Lost</span>{{end}}
       <span class="chev">›</span>
     </a>
     {{end}}
   </div>
 
+  {{if .Rivals}}
   <h2>Head to head</h2>
   <div class="panel flush rows">
     {{range .Rivals}}
@@ -264,11 +274,14 @@
     </a>
     {{end}}
   </div>
+  {{end}}
 
+  {{if .Hands}}
   <details class="more">
     <summary><span class="tip" tabindex="0" data-tip="More of the stats poker trackers keep. Each only counts the hands where its situation came up, so they need many hands to mean much.">More stats</span></summary>
     {{range .More}}<h3>{{.Name}}</h3>{{template "tiles" .}}{{end}}
   </details>
+  {{end}}
 </main>
 {{template "end"}}{{end}}
 
@@ -285,6 +298,8 @@
   {{end}}
 </div>{{end}}
 
+{{define "side"}}<a class="side"{{if not .Player.Bot}} href="/poker/players/{{.Player.ID}}"{{end}}><img class="avatar big" src="{{.Player.Avatar}}" alt=""><span class="side-name name">{{.Player.Name}}</span><span class="pills">{{template "level" .Player}}{{if .Won}}<span class="pill won">Winner</span>{{else}}<span class="pill quiet">Lost</span>{{end}}</span></a>{{end}}
+
 {{define "game"}}{{template "site" "Poker match"}}
 {{template "nav" "Match"}}
 <main>
@@ -292,7 +307,9 @@
     .versus { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; margin-top: 18px; text-align: center; }
     .side { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #f2f3f5; min-width: 0; }
     .side:hover { text-decoration: none; }
-    .side:hover .side-name { text-decoration: underline; }
+    .side[href]:hover .side-name { text-decoration: underline; }
+    .side .pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+    .side .pill.bot { margin-left: 0; }
     .side-name { font-size: 20px; font-weight: 900; max-width: 100%; }
     .vs { font-size: 14px; font-weight: 900; color: #80848e; letter-spacing: 1px; }
     .tagline { text-align: center; color: #949ba4; font-weight: 600; margin-top: 14px; }
@@ -353,11 +370,11 @@
     }
   </style>
   <header class="versus">
-    <a class="side" href="/poker/players/{{(index .Players 0).ID}}"><img class="avatar big" src="{{(index .Players 0).Avatar}}" alt=""><span class="side-name name">{{(index .Players 0).Name}}</span>{{if eq .Winner 0}}<span class="pill won">Winner</span>{{else}}<span class="pill quiet">Lost</span>{{end}}</a>
+    {{template "side" index .Sides 0}}
     <span class="vs">VS</span>
-    <a class="side" href="/poker/players/{{(index .Players 1).ID}}"><img class="avatar big" src="{{(index .Players 1).Avatar}}" alt=""><span class="side-name name">{{(index .Players 1).Name}}</span>{{if eq .Winner 1}}<span class="pill won">Winner</span>{{else}}<span class="pill quiet">Lost</span>{{end}}</a>
+    {{template "side" index .Sides 1}}
   </header>
-  <p class="tagline">{{.When}} · <span class="tip" tabindex="0" data-tip="Time from the first hand to the end of the match.">{{.Length}}</span> · {{.Ending}}</p>
+  <p class="tagline">{{.When}} · <span class="tip" tabindex="0" data-tip="Time from the first hand to the end of the match.">{{.Length}}</span> · {{.Ending}}{{if .AgainstBot}} · <span class="tip" tabindex="0" data-tip="Matches against the bot show on the site, but don't count toward anyone's record or the stats on the leaderboard and profiles.">doesn't count toward records</span>{{end}}</p>
 
   {{if .Hands}}
   <h2><span class="tip" tabindex="0" data-tip="Each player's chips after every hand. The total never changes, so the lines mirror each other around the starting stack. Tap a hand to jump to it.">Chips</span></h2>
@@ -442,6 +459,17 @@
       <li>A hand ends when someone folds, or at the <b>showdown</b>, where the better hand takes the <b>pot</b> and a tie splits it. Betting every chip is going <b>all in</b>. A match starts at {{.Stack}} chips each and ends when one player has them all.</li>
       <li>Results are counted in <b>big blinds</b>, so hands at different blinds compare fairly. <b>bb/100</b> is big blinds won per 100 hands.</li>
     </ol>
+  </div>
+
+  <h2>Playing the bot</h2>
+  <div class="panel">
+    <p style="color:#b5bac1">Pick the bot as your opponent in <b>/poker play</b>, then choose how well it plays. It sees only what you would in its seat: its own two cards, the shared cards, the bets, and how you've played the match's earlier hands.</p>
+    <dl style="margin-top:14px">
+      <dt>Easy</dt><dd>Plays about 85% of starting hands and calls whenever its win chance against a random hand comes within 5 to 10 points of the pot odds. It bets only when that chance is about 80% or more, and never bluffs.</dd>
+      <dt>Medium</dt><dd>Raises the top 40% of starting hands, and with 12 big blinds or less goes all in or folds. After the flop it calls when its win chance against a random hand beats the pot odds, taking 7 points off that chance for every bet you've made, and bluffs about one time in ten.</dd>
+      <dt>Hard</dt><dd>With 20 big blinds or less it starts from the Nash chart, going all in when that wins more than folding against the hands that would call. Deeper, it raises 70% of hands first and defends at least the minimum defense frequency against a raise. After the flop it weighs every hand you could hold by how well it fits your bets, calls and checks, and plays its win chance against that range. It shifts its bluffs, value bets and calls to how often you've folded, bet, gone all in and called.</dd>
+    </dl>
+    <p class="muted small" style="margin-top:14px">Matches against the bot show in the lists with its level, but don't count toward anyone's record or the stats on the leaderboard and profiles.</p>
   </div>
 
   <h2>The math on every move</h2>

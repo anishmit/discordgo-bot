@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	StartingStack = 1000
+	StartingStack = 2000
 	HandsPerLevel = 4
 )
 
@@ -92,6 +92,8 @@ type Game struct {
 	minRaise int
 	deck     []Card
 	shuffle  func() []Card
+	// initial is what each seat had as the match began.
+	initial [2]int
 }
 
 func NewGame(button int) *Game {
@@ -99,7 +101,7 @@ func NewGame(button int) *Game {
 }
 
 func newGame(button int, stacks [2]int, shuffle func() []Card) *Game {
-	g := &Game{Button: button, Winner: -1, shuffle: shuffle}
+	g := &Game{Button: button, Winner: -1, shuffle: shuffle, initial: stacks}
 	for i, stack := range stacks {
 		g.Seats[i].Stack = stack
 	}

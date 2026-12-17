@@ -42,8 +42,12 @@ const (
 	insertPokerGameSQL        = `INSERT INTO poker_games (winner_id, loser_id, ended_ms, game) VALUES ($1, $2, $3, $4) RETURNING id`
 	selectPokerGamesSQL       = `SELECT id, game FROM poker_games ORDER BY id DESC`
 	selectPokerGameSQL        = `SELECT game FROM poker_games WHERE id = $1`
-	selectPokerLeaderboardSQL = `SELECT user_id, count(*) FILTER (WHERE won) AS wins, count(*) FILTER (WHERE NOT won) AS losses
-FROM (SELECT winner_id AS user_id, true AS won FROM poker_games UNION ALL SELECT loser_id, false FROM poker_games) results
+	selectPokerLeaderboardSQL = `WITH people AS (
+	SELECT winner_id, loser_id FROM poker_games
+	WHERE game->'players'->0->'bot' IS NULL AND game->'players'->1->'bot' IS NULL
+)
+SELECT user_id, count(*) FILTER (WHERE won) AS wins, count(*) FILTER (WHERE NOT won) AS losses
+FROM (SELECT winner_id AS user_id, true AS won FROM people UNION ALL SELECT loser_id, false FROM people) results
 GROUP BY user_id
 ORDER BY wins DESC, losses, user_id
 LIMIT $1`
@@ -65,10 +69,41 @@ type pokerGame struct {
 	Hands    []*poker.Result `json:"hands"`
 }
 
+// againstBot is whether the match was against the bot. Those show on the site but don't count toward records or
+// stats.
+func (g *pokerGame) againstBot() bool {
+	return g.Players[0].Bot != "" || g.Players[1].Bot != ""
+}
+
+// pokerAmongPeople keeps the matches between people.
+func pokerAmongPeople(games []*pokerGame) []*pokerGame {
+	var people []*pokerGame
+	for _, game := range games {
+		if !game.againstBot() {
+			people = append(people, game)
+		}
+	}
+	return people
+}
+
 type pokerPlayer struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Avatar string `json:"avatar"`
+	// Bot is the level the bot played at, for the bot's seat.
+	Bot string `json:"bot,omitempty"`
+}
+
+// Level names the bot's level, like "Hard bot", and is empty for a person.
+func (p pokerPlayer) Level() string {
+	if p.Bot == "" {
+		return ""
+	}
+	return pokerBotName(p.Bot)
+}
+
+func pokerBotName(level string) string {
+	return pokerCapitalize(level) + " bot"
 }
 
 type pokerStanding struct {
@@ -97,7 +132,10 @@ func (t *pokerTable) record() *pokerGame {
 		Hands:    g.History,
 	}
 	for seat := range t.players {
-		game.Players[seat] = pokerPlayer{t.players[seat], t.names[seat], t.avatars[seat]}
+		game.Players[seat] = pokerPlayer{ID: t.players[seat], Name: t.names[seat], Avatar: t.avatars[seat]}
+		if t.isBot(seat) {
+			game.Players[seat].Bot = t.bot.level.String()
+		}
 	}
 	return game
 }
@@ -177,6 +215,7 @@ func pokerLeaderboard(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	for rank, standing := range standings {
 		fmt.Fprintf(&content, "\n%d. <@%d> · **%d** won · %d lost", rank+1, standing.UserID, standing.Wins, standing.Losses)
 	}
+	content.WriteString("\n-# Matches against me don't count.")
 	err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{
@@ -346,11 +385,12 @@ func pokerMatches(wins, losses int) pokerValue {
 	return v
 }
 
+// pokerOverview is the leaderboard: every match, and the records and stats of matches between people.
 type pokerOverview struct {
-	Games, Hands int
-	Columns      []pokerMetric
-	Players      []*pokerRecord
-	Recent       []pokerGameRow
+	Games, Hands, People int
+	Columns              []pokerMetric
+	Players              []*pokerRecord
+	Recent               []pokerGameRow
 }
 
 // pokerRecords adds up every player's games, newest first, so each player keeps their latest name and avatar.
@@ -382,11 +422,18 @@ func pokerOverviewOf(games []*pokerGame) pokerOverview {
 		Games:   len(games),
 		Columns: pokerPick(pokerGroups(true), pokerColumns...),
 	}
+	people := map[string]bool{}
 	for _, game := range games {
 		view.Hands += len(game.Hands)
 		view.Recent = append(view.Recent, pokerGameRowOf(game))
+		for _, player := range game.Players {
+			if player.Bot == "" {
+				people[player.ID] = true
+			}
+		}
 	}
-	for _, record := range pokerRecords(games) {
+	view.People = len(people)
+	for _, record := range pokerRecords(pokerAmongPeople(games)) {
 		for _, m := range view.Columns {
 			record.Values = append(record.Values, m.value(&record.Stats))
 		}
@@ -419,14 +466,17 @@ type pokerRival struct {
 	Wins, Losses int
 }
 
+// pokerProfile is one person's page. Their record, stats and chart count matches between people, and Played lists
+// their matches against the bot too, which Practice counts.
 type pokerProfile struct {
-	Player    pokerPlayer
-	Matches   pokerValue
-	Hands     int
-	Chart     pokerPlot
-	Key, More []pokerTileGroup
-	Played    []pokerPlayed
-	Rivals    []pokerRival
+	Player           pokerPlayer
+	Matches          pokerValue
+	People, Practice int
+	Hands            int
+	Chart            pokerPlot
+	Key, More        []pokerTileGroup
+	Played           []pokerPlayed
+	Rivals           []pokerRival
 }
 
 // pokerTiles shows each player's stats as tiles, keeping only the key ones or only the rest.
@@ -446,7 +496,8 @@ func pokerTiles(groups []pokerGroup, stats *poker.Stats, key bool) []pokerTileGr
 	return tiles
 }
 
-// pokerProfileOf is one player's stats over every game they played, and a chart of their winnings hand by hand.
+// pokerProfileOf is one person's stats over their matches against other people, a chart of their winnings hand by
+// hand, and every match they played. The bot has no page.
 func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	var profile pokerProfile
 	var stats poker.Stats
@@ -455,12 +506,17 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	rivals := map[string]*pokerRival{}
 	found := false
 	for _, game := range slices.Backward(games) {
-		seat := slices.IndexFunc(game.Players[:], func(p pokerPlayer) bool { return p.ID == id })
+		seat := slices.IndexFunc(game.Players[:], func(p pokerPlayer) bool { return p.ID == id && p.Bot == "" })
 		if seat < 0 {
 			continue
 		}
 		profile.Player, found = game.Players[seat], true
 		opponent := game.Players[1-seat]
+		profile.Played = append(profile.Played, pokerPlayed{pokerGameRowOf(game), opponent, seat == game.Winner})
+		if opponent.Bot != "" {
+			profile.Practice++
+			continue
+		}
 		rival := rivals[opponent.ID]
 		if rival == nil {
 			rival = &pokerRival{}
@@ -474,7 +530,6 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 			losses++
 			rival.Losses++
 		}
-		profile.Played = append(profile.Played, pokerPlayed{pokerGameRowOf(game), opponent, seat == game.Winner})
 		for n, start := range pokerStarts(game) {
 			stats.Add(game.Hands[n], seat, start)
 			won, allIn = append(won, stats.Won), append(allIn, stats.AllInWon)
@@ -485,21 +540,24 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 		return profile, false
 	}
 	slices.Reverse(profile.Played)
-	profile.Matches, profile.Hands = pokerMatches(wins, losses), stats.Hands
-	profile.Key = pokerTiles(pokerGroups(true), &stats, true)
-	profile.More = pokerTiles(pokerGroups(true), &stats, false)
+	profile.Matches, profile.People, profile.Hands = pokerMatches(wins, losses), wins+losses, stats.Hands
 	for _, rival := range rivals {
 		profile.Rivals = append(profile.Rivals, *rival)
 	}
 	slices.SortFunc(profile.Rivals, func(a, b pokerRival) int {
 		return cmp.Or(cmp.Compare(b.Wins+b.Losses, a.Wins+a.Losses), strings.Compare(a.Player.Name, b.Player.Name))
 	})
+	if stats.Hands == 0 {
+		return profile, true
+	}
 	series := []pokerSeries{
 		{"Won", "Running total of big blinds won", "#3ccf7a", false, won},
 		{"With all-ins at their odds", "Running total with every hand where both players were all in before the last card counted as the pot times the chance of winning it.", "#f0b232", true, allIn},
 		{"When cards were shown", "Running total from hands that ended with both players showing their cards, the line poker trackers draw in blue.", "#4f8ff7", false, showdown},
 		{"When someone folded", "Running total from hands that ended with a player giving up, the line poker trackers draw in red.", "#ef5a5a", false, folds},
 	}
+	profile.Key = pokerTiles(pokerGroups(true), &stats, true)
+	profile.More = pokerTiles(pokerGroups(true), &stats, false)
 	lo, hi := 0.0, 0.0
 	for _, s := range series {
 		for _, v := range s.Values {
@@ -579,28 +637,34 @@ type pokerHandRow struct {
 	AllIn     string
 }
 
+// pokerSide is a player at the top of a match's page.
+type pokerSide struct {
+	Player pokerPlayer
+	Won    bool
+}
+
 type pokerMatch struct {
-	Players [2]pokerPlayer
-	Colors  [2]string
-	Winner  int
-	When    string
-	Length  string
-	Ending  string
-	Chart   pokerPlot
-	Key     []pokerCompareGroup
-	More    []pokerCompareGroup
-	Biggest []pokerBigPot
-	Hands   []pokerHandRow
+	Sides      [2]pokerSide
+	AgainstBot bool
+	When       string
+	Length     string
+	Ending     string
+	Chart      pokerPlot
+	Key        []pokerCompareGroup
+	More       []pokerCompareGroup
+	Biggest    []pokerBigPot
+	Hands      []pokerHandRow
 }
 
 func pokerMatchOf(game *pokerGame) pokerMatch {
 	view := pokerMatch{
-		Players: game.Players,
-		Colors:  pokerPlayerColor,
-		Winner:  game.Winner,
-		When:    pokerWhen(game.Ended),
-		Length:  pokerLength(time.Duration(game.Ended-game.Started) * time.Millisecond),
-		Ending:  pokerEnding(game),
+		AgainstBot: game.againstBot(),
+		When:       pokerWhen(game.Ended),
+		Length:     pokerLength(time.Duration(game.Ended-game.Started) * time.Millisecond),
+		Ending:     pokerEnding(game),
+	}
+	for seat, player := range game.Players {
+		view.Sides[seat] = pokerSide{player, seat == game.Winner}
 	}
 	stats := pokerStatsOf(game)
 	view.Key = pokerCompare(pokerGroups(false), &stats, true)

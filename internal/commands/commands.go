@@ -149,12 +149,12 @@ var globalCommands = []*discordgo.ApplicationCommand{
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
 				Name:        "play",
-				Description: "Start a heads-up match against someone",
+				Description: "Start a heads-up match against someone, or against me",
 				Options: []*discordgo.ApplicationCommandOption{
 					{
 						Type:        discordgo.ApplicationCommandOptionUser,
 						Name:        "opponent",
-						Description: "Who to play against",
+						Description: "Who to play against. Pick me to play a bot at the difficulty you choose",
 						Required:    true,
 					},
 				},
