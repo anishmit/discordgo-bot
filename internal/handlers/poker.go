@@ -36,6 +36,9 @@ var pokerBotThink = func(r *rand.Rand) time.Duration {
 	return time.Second + time.Duration(r.Int64N(int64(time.Second)))
 }
 
+// pokerBotPause is how much longer the bot waits before opening a hand, so the player can see how the last one ended.
+var pokerBotPause = 3 * time.Second
+
 var (
 	pokerStreets = [...]string{"Preflop", "Flop", "Turn", "River"}
 
@@ -564,8 +567,11 @@ func (t *pokerTable) changed() {
 		t.over = true
 		t.free()
 	case t.isBot(t.game.ToAct):
-		seq := t.seq
-		time.AfterFunc(pokerBotThink(t.bot.rng), func() { t.botMove(seq) })
+		seq, wait := t.seq, pokerBotThink(t.bot.rng)
+		if len(t.game.Moves) == 0 && t.game.Last != nil {
+			wait += pokerBotPause
+		}
+		time.AfterFunc(wait, func() { t.botMove(seq) })
 	}
 	t.signal()
 }
