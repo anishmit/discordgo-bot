@@ -6,12 +6,16 @@ import (
 	"slices"
 )
 
-// flopSamples is how many ways the board can finish that the end of the betting on the flop is valued over; the
-// turn counts every river card. iterations is how many rounds of CFR+ each betting round after the flop is worked
-// out with, by the number of shared cards.
-const flopSamples = 30
+// flopRivers is how many river cards each turn card is dealt with when the end of the betting on the flop is valued.
+// iterations is how many rounds of CFR each betting round after the flop is worked out with, by the number of
+// shared cards.
+const flopRivers = 1
 
-var iterations = [...]int{3: 100, 4: 100, 5: 200}
+var iterations = [...]int{3: 50, 4: 70, 5: 160}
+
+// readingShare is the share of iterations a round is worked out with when it's only to read the other player's
+// moves, which needs only rough answers.
+const readingShare = 0.4
 
 // A streetPlay is a betting round after the flop: how it began and the moves made in it so far.
 type streetPlay struct {
@@ -20,7 +24,7 @@ type streetPlay struct {
 }
 
 // postflopStreets walks the hand's moves, in chips, and lists the rounds after the flop that have begun.
-func (h *hardHand) postflopStreets() []streetPlay {
+func (h *botHand) postflopStreets() []streetPlay {
 	stack := float64(min(h.Start[0], h.Start[1]))
 	var put, bets [2]float64
 	bets[0], bets[1] = float64(h.Small), float64(h.Big)
@@ -61,11 +65,11 @@ func (h *hardHand) postflopStreets() []streetPlay {
 	return plays
 }
 
-// solvedPostflop picks the hard bot's move after the flop. It narrows both ranges through the betting before the
+// solvedPostflop picks the bot's move after the flop. It narrows both ranges through the betting before the
 // flop, then works out each betting round since from where it began, narrowing the ranges by the moves made in it,
 // and plays its hand by the solution to the round from where it stands.
 func (b *bot) solvedPostflop() (Action, int) {
-	h := newHardHand(b)
+	h := newBotHand(b)
 	if h.stack < 2 {
 		return b.shortest()
 	}
@@ -90,30 +94,46 @@ func (b *bot) solvedPostflop() (Action, int) {
 			ranges[p] = r
 		}
 		space = next
-		river := len(board) == 5
 		state := play.start
 		var sol *solution
 		node := 0
-		strong := space.strengths(space.runouts(flopSamples), ranges[h.us])
+		// rank places each hand among every hand, by how it does against the bot's range: people bet, call and fold
+		// by how good their hand is, not by how good it is for the hands they could hold.
+		rank := space.ranks(space.strengths(space.runouts(flopRivers), ranges[h.us]), nil)
+		cards := len(board)
+		reading := int(math.Ceil(readingShare * float64(iterations[cards])))
 		for _, m := range play.moves {
 			p := h.position(m.Seat)
-			if sol == nil {
-				sol, node = h.solveStreet(space, stack, state, ranges, river, read), 0
+			switch {
+			case p == h.us && (sol == nil || node != 0):
+				// The bot made this move from the solution where it stood, which is still kept.
+				sol, node = h.solveStreet(space, stack, state, ranges, read, rank, iterations[cards]), 0
+			case sol == nil:
+				sol, node = h.solveStreet(space, stack, state, ranges, read, rank, reading), 0
 			}
 			a, ok := h.match(&sol.nodes[node], m)
 			if !ok {
 				extra := state
 				extra.extra = float64(m.Amount)
-				sol, node = h.solveStreet(space, stack, extra, ranges, river, read), 0
+				sol, node = h.solveStreet(space, stack, extra, ranges, read, rank, reading), 0
 				a, _ = h.match(&sol.nodes[0], m)
 			}
 			likely := sol.likely(space, node, a)
 			r := ranges[p]
-			for x := range r {
-				if p == h.us {
+			if p == h.us {
+				for x := range r {
 					r[x] *= likely[x]
-				} else {
-					r[x] *= 0.5*likely[x] + 0.5*read.likely(m.Action, strong[x]) + 0.01
+				}
+			} else {
+				size, share := moveSize(state, m), humanShare
+				if m.Action == Raise {
+					share = raiseShare
+				}
+				for x := range r {
+					r[x] *= (1-share)*likely[x] + share*read.likely(m.Action, size, rank[x]) + 0.01
+				}
+				if m.Action == Bet || m.Action == Raise {
+					rebluff(space, r, read.bluffShare(m.Action))
 				}
 			}
 			node = sol.nodes[node].next[a]
@@ -123,17 +143,56 @@ func (b *bot) solvedPostflop() (Action, int) {
 			continue
 		}
 		if sol == nil || node != 0 {
-			sol = h.solveStreet(space, stack, state, ranges, river, read)
+			sol = h.solveStreet(space, stack, state, ranges, read, rank, iterations[cards])
 		}
 		return h.pickCombo(sol)
 	}
 	return b.checkOrCall()
 }
 
+// rebluff scales the bluffs in a range that just bet or raised so they make up share of it, within limits: the
+// solution bluffs as often as pays, and people mostly far less, which the player's showdowns tell.
+func rebluff(space *comboSpace, r []float64, share float64) {
+	var bluffs, rest float64
+	weak := make([]bool, len(r))
+	for x, c := range space.cards {
+		weak[x] = bluffing(c, space.board)
+		if weak[x] {
+			bluffs += r[x]
+		} else {
+			rest += r[x]
+		}
+	}
+	if bluffs == 0 || rest == 0 {
+		return
+	}
+	scale := min(max(share*rest/((1-share)*bluffs), 0.05), 1.5)
+	for x := range r {
+		if weak[x] {
+			r[x] *= scale
+		}
+	}
+}
+
+// moveSize is how big a move made in state is against the pot: for a bet or raise, what it adds beyond calling over
+// the pot once called, and for a call or fold, the bet faced over the pot before it.
+func moveSize(s bettingState, m Move) float64 {
+	me := s.actor
+	faced := s.bets[1-me] - s.bets[me]
+	switch m.Action {
+	case Bet, Raise:
+		return (float64(m.Amount) - s.bets[1-me]) / max(s.pot+faced, 1)
+	case Call, Fold:
+		return faced / max(s.pot-faced, 1)
+	}
+	return 0
+}
+
 // solveStreet works out a betting round after the flop from state for the ranges given, leaving out the hands
 // neither player is likely to hold. The other player's answers to bets are pulled toward how often they've folded
-// to bets so far, folding their weakest hands.
-func (h *hardHand) solveStreet(space *comboSpace, stack float64, state bettingState, ranges [2][]float64, river bool, read postflopRead) *solution {
+// to bets of that size, folding the hands weakest by rank, their place among every hand, as far as how many answers
+// the read has seen allows.
+func (h *botHand) solveStreet(space *comboSpace, stack float64, state bettingState, ranges [2][]float64, read postflopRead, rank []float64, its int) *solution {
 	most := [2]float64{}
 	for p := range ranges {
 		for _, w := range ranges[p] {
@@ -155,7 +214,7 @@ func (h *hardHand) solveStreet(space *comboSpace, stack float64, state bettingSt
 			subRanges[p][y] = ranges[p][x]
 		}
 	}
-	key := newKeyer().floats(stack, float64(h.us), float64(read.faced), float64(read.folded)).state(state).floats(subRanges[0]...).floats(subRanges[1]...)
+	key := newKeyer().floats(stack, float64(h.us), float64(its), float64(len(read.answers)), read.shift, read.slope).state(state).floats(subRanges[0]...).floats(subRanges[1]...).floats(rank...)
 	for _, c := range sub.cards {
 		key.floats(float64(c[0])*52 + float64(c[1]))
 	}
@@ -163,41 +222,50 @@ func (h *hardHand) solveStreet(space *comboSpace, stack float64, state bettingSt
 		key.floats(float64(c))
 	}
 	return solved(key.sum(), func() *solution {
-		nodes := postflopTree(state, river)
-		outs := sub.runouts(flopSamples)
+		cards := len(space.board)
+		nodes := postflopTree(state, cards)
+		outs := sub.runouts(flopRivers)
 		c := newCFR(nodes, len(sub.cards), postflopEval(sub, outs, stack), subRanges)
-		if pull := min(float64(read.faced)/float64(read.faced+10), maxPull); pull > 0 {
-			rank := sub.ranks(sub.strengths(outs, subRanges[h.us]), subRanges[h.them])
-			fold := read.foldRate()
+		if pull := read.weight(); pull > 0 {
+			subRank := make([]float64, len(keep))
+			for y, x := range keep {
+				subRank[y] = rank[x]
+			}
 			for i := range nodes {
 				n := &nodes[i]
-				if n.kind != choice || n.actor != h.them || n.state.bets[h.us] <= n.state.bets[h.them] {
+				faced := n.state.bets[h.us] - n.state.bets[h.them]
+				if n.kind != choice || n.actor != h.them || faced <= 0 {
 					continue
 				}
+				fold := read.foldsTo(faced / max(n.state.pot-faced, 1))
+				raises := 0
+				for _, m := range n.moves {
+					if m.action == Raise || m.action == Bet {
+						raises++
+					}
+				}
 				bias := make([]float64, len(n.moves)*len(sub.cards))
-				for x, q := range rank {
-					folds := 1 / (1 + math.Exp((q-fold)/0.05))
-					raises := 0.25 * q * q
-					sum := 0.0
+				for x, q := range subRank {
+					folds := 1 - sigmoid((q-fold)/0.06)
+					raise := 0.0
+					if raises > 0 {
+						raise = 0.3 * math.Pow(q, 6)
+					}
 					for a, m := range n.moves {
-						w := (1 - folds) * raises
+						w := (1 - folds) * raise / float64(max(raises, 1))
 						switch m.action {
 						case Fold:
 							w = folds
 						case Call:
-							w = (1 - folds) * (1 - raises)
+							w = (1 - folds) * (1 - raise)
 						}
-						bias[a*len(rank)+x] = w
-						sum += w
-					}
-					for a := range n.moves {
-						bias[a*len(rank)+x] /= sum
+						bias[a*len(subRank)+x] = w
 					}
 				}
 				c.bias[i], c.pull[i] = bias, pull
 			}
 		}
-		c.run(iterations[len(space.board)])
+		c.run(its)
 		sol := solutionOf(c)
 		sol.space = sub
 		return sol
@@ -219,7 +287,7 @@ func (s *solution) likely(full *comboSpace, i, a int) []float64 {
 }
 
 // match finds the move in node n that m is, false when m is a bet or raise of a size the tree doesn't have.
-func (h *hardHand) match(n *tnode, m Move) (int, bool) {
+func (h *botHand) match(n *tnode, m Move) (int, bool) {
 	for a, t := range n.moves {
 		switch {
 		case m.Action == Fold && t.action == Fold, (m.Action == Check || m.Action == Call) && (t.action == Check || t.action == Call):
@@ -242,22 +310,19 @@ func (h *hardHand) match(n *tnode, m Move) (int, bool) {
 }
 
 // pickCombo plays the bot's hand by the solution at the root of sol.
-func (h *hardHand) pickCombo(sol *solution) (Action, int) {
+func (h *botHand) pickCombo(sol *solution) (Action, int) {
 	n := &sol.nodes[0]
 	x := int(sol.space.at[h.Hole[0]][h.Hole[1]])
-	avg, hands := sol.avg[0], sol.hands
-	roll := h.rng.Float64()
-	for a, m := range n.moves {
-		roll -= avg[a*hands+x]
-		if roll < 0 || a == len(n.moves)-1 {
-			return h.playChips(m, n.most())
-		}
+	p := make([]float64, len(n.moves))
+	for a := range n.moves {
+		p[a] = sol.avg[0][a*sol.hands+x]
 	}
-	return h.checkOrCall()
+	m := n.moves[h.choose(p)]
+	return h.playChips(m, n.most())
 }
 
 // playChips turns a move of a tree in chips into the game's.
-func (h *hardHand) playChips(m tmove, most float64) (Action, int) {
+func (h *botHand) playChips(m tmove, most float64) (Action, int) {
 	switch m.action {
 	case Fold:
 		if h.Call == 0 {
@@ -271,71 +336,6 @@ func (h *hardHand) playChips(m tmove, most float64) (Action, int) {
 		return h.allIn()
 	}
 	return h.raise(int(math.Round(m.to)))
-}
-
-// A postflopRead is how a player has played after the flop in the match so far: how often they folded when facing
-// a bet or raise, and how many of their moves were bets or raises.
-type postflopRead struct {
-	faced, folded, acts, aggressive int
-}
-
-func postflopReadOf(past []Seen, seat int) postflopRead {
-	var r postflopRead
-	for _, h := range past {
-		bet, street := false, Preflop
-		for _, m := range h.Moves {
-			if m.Street != street {
-				bet, street = false, m.Street
-			}
-			if m.Street == Preflop {
-				continue
-			}
-			aggressive := m.Action == Bet || m.Action == Raise
-			if m.Seat != seat {
-				bet = aggressive
-				continue
-			}
-			r.acts++
-			if aggressive {
-				r.aggressive++
-			}
-			if bet {
-				r.faced++
-				if m.Action == Fold {
-					r.folded++
-				}
-			}
-			bet = false
-		}
-	}
-	return r
-}
-
-// foldRate and aggression are how often the player folds to a bet and bets or raises, counting four moves of an
-// ordinary player's before their own.
-func (r postflopRead) foldRate() float64 {
-	return (float64(r.folded) + 0.45*4) / (float64(r.faced) + 4)
-}
-
-func (r postflopRead) aggression() float64 {
-	return (float64(r.aggressive) + 0.3*4) / (float64(r.acts) + 4)
-}
-
-// likely is how likely a player who plays like r is to make a move with a hand that wins strength of the pot
-// against the other player's range. Bets and raises lean to strong hands, with more bluffs from aggressive
-// players; calls lean away from weak hands, less so from players who rarely fold; checks lean away from the
-// strongest hands, and folds to the weakest.
-func (r postflopRead) likely(action Action, strength float64) float64 {
-	switch action {
-	case Bet, Raise:
-		loose := min(max((r.aggression()-0.3)/0.4, 0), 0.75)
-		return loose + (1-loose)*(0.15+0.85*strength*strength)
-	case Call:
-		return 1 - 0.7*min(r.foldRate()/0.45, 1)*(1-min(1, strength/0.6))
-	case Check:
-		return 1 - 0.5*strength*strength
-	}
-	return (1 - strength) * (1 - strength)
 }
 
 // strengths is each hand's share of the pot against opp's weights over the runouts.
@@ -354,8 +354,15 @@ func (s *comboSpace) strengths(outs []runout, opp []float64) []float64 {
 	return share
 }
 
-// ranks places each hand among a range's weights by strength: 0 below all of it, 1 above.
+// ranks places each hand among a range's weights by strength: 0 below all of it, 1 above. With no weights, every
+// hand counts alike.
 func (s *comboSpace) ranks(strength, weights []float64) []float64 {
+	if weights == nil {
+		weights = make([]float64, len(strength))
+		for x := range weights {
+			weights[x] = 1
+		}
+	}
 	order := make([]int, len(strength))
 	for i := range order {
 		order[i] = i

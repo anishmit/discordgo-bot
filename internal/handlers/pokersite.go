@@ -74,7 +74,7 @@ type pokerGame struct {
 // againstBot is whether the match was against the bot. Those show on the site but don't count toward records or
 // stats.
 func (g *pokerGame) againstBot() bool {
-	return g.Players[0].Bot != "" || g.Players[1].Bot != ""
+	return bool(g.Players[0].Bot || g.Players[1].Bot)
 }
 
 // pokerAmongPeople keeps the matches between people.
@@ -89,23 +89,26 @@ func pokerAmongPeople(games []*pokerGame) []*pokerGame {
 }
 
 type pokerPlayer struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Avatar string `json:"avatar"`
-	// Bot is the level the bot played at, for the bot's seat.
-	Bot string `json:"bot,omitempty"`
+	ID     string       `json:"id"`
+	Name   string       `json:"name"`
+	Avatar string       `json:"avatar"`
+	Bot    pokerBotSeat `json:"bot,omitempty"`
 }
 
-// Level names the bot's level, like "Hard bot", and is empty for a person.
-func (p pokerPlayer) Level() string {
-	if p.Bot == "" {
-		return ""
+// pokerBotSeat is set for the bot's seat. Matches from when the bot had difficulties hold the difficulty's name.
+type pokerBotSeat bool
+
+func (b *pokerBotSeat) UnmarshalJSON(data []byte) error {
+	*b = pokerBotSeat(string(data) != "false" && string(data) != "null" && string(data) != `""`)
+	return nil
+}
+
+// Tag marks the bot's seat, and is empty for a person.
+func (p pokerPlayer) Tag() string {
+	if p.Bot {
+		return "Bot"
 	}
-	return pokerBotName(p.Bot)
-}
-
-func pokerBotName(level string) string {
-	return pokerCapitalize(level) + " bot"
+	return ""
 }
 
 type pokerStanding struct {
@@ -136,7 +139,7 @@ func (t *pokerTable) record() *pokerGame {
 	for seat := range t.players {
 		game.Players[seat] = pokerPlayer{ID: t.players[seat], Name: t.names[seat], Avatar: t.avatars[seat]}
 		if t.isBot(seat) {
-			game.Players[seat].Bot = t.bot.level.String()
+			game.Players[seat].Bot = true
 		}
 	}
 	return game
@@ -178,10 +181,10 @@ func pokerLoadGame(ctx context.Context, id int64) (*pokerGame, error) {
 	return game, json.Unmarshal(data, game)
 }
 
-// pokerHistoryHands is how many of a player's latest hands the hard bot remembers.
+// pokerHistoryHands is how many of a player's latest hands the bot remembers.
 const pokerHistoryHands = 600
 
-// pokerHistoryOf is the betting of a player's latest hands, oldest first, with them in seat.
+// pokerHistoryOf is a player's latest hands as the table saw them, oldest first, with them in seat.
 func pokerHistoryOf(player string, seat int) ([]poker.Seen, error) {
 	id, err := strconv.ParseInt(player, 10, 64)
 	if err != nil {
@@ -204,7 +207,7 @@ func pokerHistoryOf(player string, seat int) ([]poker.Seen, error) {
 	}
 	var history []poker.Seen
 	for _, game := range slices.Backward(games) {
-		theirs := slices.IndexFunc(game.Players[:], func(p pokerPlayer) bool { return p.ID == player && p.Bot == "" })
+		theirs := slices.IndexFunc(game.Players[:], func(p pokerPlayer) bool { return p.ID == player && !bool(p.Bot) })
 		if theirs < 0 {
 			continue
 		}
@@ -467,7 +470,7 @@ func pokerOverviewOf(games []*pokerGame) pokerOverview {
 		view.Hands += len(game.Hands)
 		view.Recent = append(view.Recent, pokerGameRowOf(game))
 		for _, player := range game.Players {
-			if player.Bot == "" {
+			if !player.Bot {
 				people[player.ID] = true
 			}
 		}
@@ -528,14 +531,14 @@ func pokerProfileOf(id string, games []*pokerGame) (pokerProfile, bool) {
 	rivals := map[string]*pokerRival{}
 	found := false
 	for _, game := range slices.Backward(games) {
-		seat := slices.IndexFunc(game.Players[:], func(p pokerPlayer) bool { return p.ID == id && p.Bot == "" })
+		seat := slices.IndexFunc(game.Players[:], func(p pokerPlayer) bool { return p.ID == id && !bool(p.Bot) })
 		if seat < 0 {
 			continue
 		}
 		profile.Player, found = game.Players[seat], true
 		opponent := game.Players[1-seat]
 		profile.Played = append(profile.Played, pokerPlayed{pokerGameRowOf(game), opponent, seat == game.Winner})
-		if opponent.Bot != "" {
+		if opponent.Bot {
 			profile.Practice++
 			continue
 		}

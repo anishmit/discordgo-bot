@@ -5,17 +5,22 @@ import (
 	"sync"
 )
 
-// solveIterations is how many rounds of CFR+ the hard bot plays when it works out a spot as it happens, and maxPull
-// the most it bends the other player's play toward how they've played, however much it has seen, so a few odd
-// hands can't throw it far off the solution.
+// solveIterations is how many rounds of CFR the bot plays when it works out a spot before the flop as it
+// happens. preflopPull is the most it bends the other player's play toward how they've played, however much it has
+// seen, so it can't be led far off the solution. humanShare is how much of what a move says about a player's hand
+// comes from how people play rather than from the solution, since people don't play like the solution.
 const (
-	solveIterations = 300
-	maxPull         = 0.8
+	solveIterations = 200
+	preflopPull     = 0.35
+	humanShare      = 0.5
+	// raiseShare is humanShare for a raise after the flop: people raise with strong hands, far more than the
+	// solution, which raises with draws and bluffs too.
+	raiseShare = 0.75
 )
 
-// A hardHand is what the hard bot knows of the hand so far: each player's range, narrowed by their moves, and how
+// A botHand is what the bot knows of the hand so far: each player's range, narrowed by their moves, and how
 // the other player has played the match.
-type hardHand struct {
+type botHand struct {
 	*bot
 	// stack is the effective stack in big blinds, and us and them the players' positions: 0 for the button and 1 for
 	// the big blind.
@@ -26,8 +31,8 @@ type hardHand struct {
 	ranges [2][]float64
 }
 
-func newHardHand(b *bot) *hardHand {
-	h := &hardHand{bot: b, stack: float64(min(b.Start[0], b.Start[1])) / float64(b.Big), us: 1, prof: profileOf(b.Past, 1-b.Seat)}
+func newBotHand(b *bot) *botHand {
+	h := &botHand{bot: b, stack: float64(min(b.Start[0], b.Start[1])) / float64(b.Big), us: 1, prof: profileOf(b.Past, 1-b.Seat)}
 	if b.Seat == b.Button {
 		h.us = 0
 	}
@@ -42,18 +47,18 @@ func newHardHand(b *bot) *hardHand {
 }
 
 // position is the position of the player in seat.
-func (h *hardHand) position(seat int) int {
+func (h *botHand) position(seat int) int {
 	if seat == h.Button {
 		return 0
 	}
 	return 1
 }
 
-// solvedPreflop picks the hard bot's move before the flop from the solution: from the table as the button's first
+// solvedPreflop picks the bot's move before the flop from the solution: from the table as the button's first
 // move until the other player has answered one, and otherwise by working out the rest of the betting from here
 // against the ranges the moves so far point to, pulled toward how the other player has played.
 func (b *bot) solvedPreflop() (Action, int) {
-	h := newHardHand(b)
+	h := newBotHand(b)
 	if h.stack < 2 {
 		return b.shortest()
 	}
@@ -64,10 +69,11 @@ func (b *bot) solvedPreflop() (Action, int) {
 	return h.pick(h.solve(state))
 }
 
-// answersSeen is whether the other player has answered the button's first move this match, so the bot's own first
-// move can play to how they answer rather than to the table.
-func (h *hardHand) answersSeen() bool {
-	return h.prof.seen[sitVsLimp]+h.prof.seen[sitVsRaise]+h.prof.seen[sitVsAllIn] > 0
+// answersSeen is whether the other player has answered the button's first move at this depth, so the bot's own
+// first move can play to how they answer rather than to the table.
+func (h *botHand) answersSeen() bool {
+	d := depthOf(h.stack)
+	return h.prof.seen[sitVsLimp][d]+h.prof.seen[sitVsRaise][d] > 0
 }
 
 // shortest plays a stack under two big blinds: all in with anything, or calling when the price is right.
@@ -84,7 +90,7 @@ func (b *bot) shortest() (Action, int) {
 }
 
 // replayPreflop walks the betting before the flop so far and narrows each player's range by their moves.
-func (h *hardHand) replayPreflop() bettingState {
+func (h *botHand) replayPreflop() bettingState {
 	state := preflopStart(h.stack)
 	for i, m := range h.Moves {
 		if m.Street != Preflop {
@@ -110,9 +116,9 @@ func (h *hardHand) replayPreflop() bettingState {
 }
 
 // narrow weighs a player's range by how likely each hand was to make move m in state, likely being the solution's
-// answer. The other player's moves also count how they've played the match, and a little of every hand stays in,
-// since people don't play like the solution.
-func (h *hardHand) narrow(p int, state bettingState, m Move, likely []float64) {
+// answer. For the other player that's mixed with how people play, strongest hands to the most aggressive moves, as
+// often as they've made each kind of move at this depth, and a little of every hand stays in.
+func (h *botHand) narrow(p int, state bettingState, m Move, likely []float64) {
 	r := h.ranges[p]
 	if p == h.us {
 		for k := range r {
@@ -120,18 +126,29 @@ func (h *hardHand) narrow(p int, state bettingState, m Move, likely []float64) {
 		}
 		return
 	}
-	sit := preflopSituation(p == 0, state.raises, state.bets[1-p] >= h.stack)
-	f, own := h.prof.frequencies(sit, h.stack, 8, true)
-	pull := min(max(0.5, own), maxPull)
+	sit, depth := h.situation(state)
+	f, _ := h.prof.frequencies(sit, depth, 8, true)
 	kind := h.kindOf(state, m)
 	ranks := kindRanks()
 	for k := range r {
-		r[k] *= (1-pull)*likely[k] + pull*tendency(f, kind, ranks[k]) + 0.02
+		r[k] *= (1-humanShare)*likely[k] + humanShare*tendency(f, kind, ranks[k]) + 0.004
 	}
 }
 
+// situation names the spot of the player to act in state and the depth that spot is played at: the stacks, or for
+// an all in, what it puts at stake.
+func (h *botHand) situation(state bettingState) (situation, float64) {
+	p := state.actor
+	allIn := state.bets[1-p] >= h.stack-1e-9
+	sit := preflopSituation(p == 0, state.raises, allIn)
+	if allIn {
+		return sit, state.bets[1-p]
+	}
+	return sit, h.stack
+}
+
 // kindOf sorts a move made in state.
-func (h *hardHand) kindOf(state bettingState, m Move) int {
+func (h *botHand) kindOf(state bettingState, m Move) int {
 	switch m.Action {
 	case Fold:
 		return kindFold
@@ -144,18 +161,17 @@ func (h *hardHand) kindOf(state bettingState, m Move) int {
 	return kindRaise
 }
 
-func (h *hardHand) most(s bettingState) float64 {
+func (h *botHand) most(s bettingState) float64 {
 	me := s.actor
 	return min(s.bets[me]+s.behind[me], s.bets[1-me]+s.behind[1-me])
 }
 
 // size is the total in big blinds a raise m makes. The bot's own raises are the sizes it chose from, rounded to
 // chips, so they go back to those.
-func (h *hardHand) size(state bettingState, m Move, mine bool) float64 {
+func (h *botHand) size(state bettingState, m Move, mine bool) float64 {
 	to := min(float64(m.Amount)/float64(h.Big), h.most(state))
 	if mine {
-		sizes := preflopSizes(h.stack)(state.bets[state.actor], state.bets[1-state.actor], state.behind[state.actor], state.pot, state.raises)
-		for _, s := range sizes {
+		for _, s := range preflopSizes(h.stack)(state, h.most(state)) {
 			if math.Abs(s-to) <= 0.05*s+float64(5)/float64(h.Big) {
 				return 0
 			}
@@ -165,7 +181,7 @@ func (h *hardHand) size(state bettingState, m Move, mine bool) float64 {
 }
 
 // moveIndex finds the move in node n that m is.
-func (h *hardHand) moveIndex(n *tnode, m Move) int {
+func (h *botHand) moveIndex(n *tnode, m Move) int {
 	best, gap := 0, math.Inf(1)
 	for a, t := range n.moves {
 		switch {
@@ -182,7 +198,7 @@ func (h *hardHand) moveIndex(n *tnode, m Move) int {
 }
 
 // advance plays move m on state, counted in big blinds before the flop and in chips after it.
-func (h *hardHand) advance(s bettingState, m Move) bettingState {
+func (h *botHand) advance(s bettingState, m Move) bettingState {
 	unit := 1.0
 	if m.Street == Preflop {
 		unit = float64(h.Big)
@@ -210,7 +226,7 @@ func (h *hardHand) advance(s bettingState, m Move) bettingState {
 
 // solve works out the betting before the flop from state for the ranges so far, pulling the other player's play
 // toward how they've played the match.
-func (h *hardHand) solve(state bettingState) *solution {
+func (h *botHand) solve(state bettingState) *solution {
 	nodes := preflopTree(h.stack, state)
 	c := newCFR(nodes, kinds, preflopEval(h.stack), h.ranges)
 	key := newKeyer().floats(h.stack, float64(h.them)).state(state).floats(h.ranges[0]...).floats(h.ranges[1]...)
@@ -220,11 +236,10 @@ func (h *hardHand) solve(state bettingState) *solution {
 		if n.kind != choice || n.actor != h.them {
 			continue
 		}
-		s := n.state
-		sit := preflopSituation(n.actor == 0, s.raises, s.bets[1-n.actor] >= h.stack-1e-9)
-		f, _ := h.prof.frequencies(sit, h.stack, 1, false)
-		n0 := float64(h.prof.seen[sit])
-		own := min(n0/(n0+6), maxPull)
+		sit, depth := h.situation(n.state)
+		f, _ := h.prof.frequencies(sit, depth, 1, false)
+		seen := float64(h.prof.seen[sit][depthOf(depth)])
+		own := min(seen/(seen+12), preflopPull)
 		if own == 0 {
 			continue
 		}
@@ -253,21 +268,48 @@ func (h *hardHand) solve(state bettingState) *solution {
 }
 
 // pick plays the bot's hand by the solution at the root of sol.
-func (h *hardHand) pick(sol *solution) (Action, int) {
+func (h *botHand) pick(sol *solution) (Action, int) {
 	n := &sol.nodes[0]
 	avg, k := sol.avg[0], kindOf(h.Hole)
-	x := h.rng.Float64()
-	for a, m := range n.moves {
-		x -= avg[a*kinds+k]
-		if x < 0 || a == len(n.moves)-1 {
-			return h.play(m, n.most())
+	p := make([]float64, len(n.moves))
+	for a := range n.moves {
+		p[a] = avg[a*kinds+k]
+	}
+	m := n.moves[h.choose(p)]
+	return h.play(m, n.most())
+}
+
+// purifyBelow is how often a hand has to make a move for the bot to make it. The rarest moves of a solution worked
+// out for only so long are mostly noise, and playing them throws chips away.
+const purifyBelow = 0.12
+
+// choose picks a move with the chances p, leaving out the moves made less than purifyBelow of the time.
+func (h *botHand) choose(p []float64) int {
+	best, total := 0, 0.0
+	for a, x := range p {
+		if x > p[best] {
+			best = a
 		}
 	}
-	return h.checkOrCall()
+	for a, x := range p {
+		if x >= purifyBelow || a == best {
+			total += x
+		}
+	}
+	roll := h.rng.Float64() * total
+	for a, x := range p {
+		if x >= purifyBelow || a == best {
+			roll -= x
+			if roll < 0 {
+				return a
+			}
+		}
+	}
+	return best
 }
 
 // play turns a move of the tree into the game's.
-func (h *hardHand) play(m tmove, most float64) (Action, int) {
+func (h *botHand) play(m tmove, most float64) (Action, int) {
 	switch m.action {
 	case Fold:
 		if h.Call == 0 {
@@ -284,28 +326,24 @@ func (h *hardHand) play(m tmove, most float64) (Action, int) {
 }
 
 // openMove is the button's first move, from the table.
-func (h *hardHand) openMove() (Action, int) {
+func (h *botHand) openMove() (Action, int) {
 	play, k := openKinds(h.stack), kindOf(h.Hole)
-	x := h.rng.Float64()
+	p := make([]float64, moveKinds)
 	for kind := range moveKinds {
-		x -= play[kind*kinds+k]
-		if x >= 0 && kind < moveKinds-1 {
-			continue
-		}
-		switch kind {
-		case kindFold:
-			return Fold, 0
-		case kindPassive:
-			return Call, 0
-		case kindRaise:
-			sizes := preflopSizes(h.stack)(0.5, 1, h.stack-0.5, 1.5, 0)
-			if len(sizes) > 0 {
-				return h.raise(int(math.Round(sizes[0] * float64(h.Big))))
-			}
-		}
-		return h.allIn()
+		p[kind] = play[kind*kinds+k]
 	}
-	return Fold, 0
+	switch h.choose(p) {
+	case kindFold:
+		return Fold, 0
+	case kindPassive:
+		return Call, 0
+	case kindRaise:
+		start := preflopStart(h.stack)
+		if sizes := preflopSizes(h.stack)(start, h.stack); len(sizes) > 0 && sizes[0] < h.stack {
+			return h.raise(int(math.Round(sizes[0] * float64(h.Big))))
+		}
+	}
+	return h.allIn()
 }
 
 // openKinds is how often the button makes each kind of move with each kind of starting hand at stack big blinds,

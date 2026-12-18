@@ -23,7 +23,7 @@ type pokerExport struct {
 type pokerExportPlayer struct {
 	Seat int    `json:"seat"`
 	Name string `json:"name"`
-	Bot  string `json:"bot,omitempty"`
+	Bot  bool   `json:"bot,omitempty"`
 }
 
 // pokerExportHand is one hand. Stacks are what each seat had as it began, Won what each took from the pot, and Net
@@ -62,7 +62,7 @@ func pokerExportOf(game *pokerGame) []byte {
 		Hands:    []pokerExportHand{},
 	}
 	for seat, p := range game.Players {
-		export.Players[seat] = pokerExportPlayer{seat, p.Name, p.Bot}
+		export.Players[seat] = pokerExportPlayer{seat, p.Name, bool(p.Bot)}
 	}
 	for n, start := range pokerStarts(game) {
 		h := game.Hands[n]

@@ -16,34 +16,43 @@ var preflopPlayData []byte
 // playDepths are the effective stacks, in big blinds, the preflop solution covers.
 var playDepths = [...]float64{2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 60, 70, 85, 100, 125, 150, 175, 200}
 
-// playIterations is how many rounds of CFR+ the written solution took.
+// playIterations is how many rounds of CFR the written solution took.
 const playIterations = 3000
 
-// preflopSizes are the raises the solution considers besides all in, in big blinds: the button opens to 2, or 2.5
-// from 30 big blinds, the big blind raises a limp to 4, a raise can be raised to three times its size, and that
-// re-raised to 2.3 times. A raise that would put in 40% of the stack or more is left to all in.
-func preflopSizes(stack float64) func(bet, faced, behind, pot float64, raises int) []float64 {
-	return func(bet, faced, behind, pot float64, raises int) []float64 {
-		var to float64
+// preflopSizes are the raises the solution considers, in big blinds: the button opens to 2, or 2.5 from 30 big
+// blinds, the big blind raises a limp to 4, a raise can be raised to three times its size, and that re-raised to
+// 2.3 times, with all in after that. A raise that would put in 40% of the stack or more goes all in instead. Going
+// all in is left out where it risks far more than the pot, as nobody gains by it: the button's first move from 25
+// big blinds, the big blind's raise of a limp from 20, and a raise 16 times the bet faced, or a re-raise 15 times.
+func preflopSizes(stack float64) func(s bettingState, most float64) []float64 {
+	return func(s bettingState, most float64) []float64 {
+		bet, faced := s.bets[s.actor], s.bets[1-s.actor]
+		var to, cap float64
 		switch {
-		case raises == 0 && bet < faced:
-			to = 2
+		case s.raises == 0 && bet < faced:
+			to, cap = 2, 25
 			if stack >= 30 {
 				to = 2.5
 			}
-		case raises == 0:
-			to = 4
-		case raises == 1:
-			to = 3 * faced
-		case raises == 2:
-			to = 2.3 * faced
+		case s.raises == 0:
+			to, cap = 4, 20
+		case s.raises == 1:
+			to, cap = 3*faced, 16*faced
+		case s.raises == 2:
+			to, cap = 2.3*faced, 15*faced
 		default:
-			return nil
+			return []float64{most}
 		}
-		if to >= 0.4*stack {
-			return nil
+		var sizes []float64
+		if to < 0.4*stack {
+			sizes = append(sizes, to)
+		} else {
+			cap = most
 		}
-		return []float64{to}
+		if most <= cap {
+			sizes = append(sizes, most)
+		}
+		return sizes
 	}
 }
 
@@ -88,13 +97,18 @@ var kindPairs = sync.OnceValue(func() *[kinds][kinds]float64 {
 	return &pairs
 })
 
-// preflopEval values the ends of the betting before the flop, in big blinds, for stacks of stack.
+// preflopEval values the ends of the betting before the flop, in big blinds, for stacks of stack. What a pair of
+// starting hands is worth at a node never changes, so each node's values are worked out once and kept.
 func preflopEval(stack float64) func(n *tnode, p int, opp, out []float64) {
 	preflop.once.Do(loadPreflop)
 	pairs, eq := kindPairs(), &preflop.equity
+	type key struct {
+		n *tnode
+		p int
+	}
+	kept := map[key][]float64{}
 	return func(n *tnode, p int, opp, out []float64) {
-		switch n.kind {
-		case folded:
+		if n.kind == folded {
 			win := n.pot - n.put[p]
 			if n.folder == p {
 				win = -n.put[p]
@@ -106,27 +120,30 @@ func preflopEval(stack float64) func(n *tnode, p int, opp, out []float64) {
 				}
 				out[i] = win * s
 			}
-		case showdown:
-			for i := range kinds {
-				s := 0.0
-				for j, o := range opp {
-					if o != 0 {
-						s += pairs[i][j] * o * (eq[i][j]*n.pot - n.put[p])
-					}
-				}
-				out[i] = s
-			}
-		case leaf:
+			return
+		}
+		values := kept[key{n, p}]
+		if values == nil {
+			values = make([]float64, kinds*kinds)
 			spr := (stack - n.put[0]) / n.pot
 			for i := range kinds {
-				s := 0.0
-				for j, o := range opp {
-					if o != 0 {
-						s += pairs[i][j] * o * (realized(eq[i][j], spr, p == 0)*n.pot - n.put[p])
+				for j := range kinds {
+					share := eq[i][j]
+					if n.kind == leaf {
+						share = realized(share, spr, p == 0)
 					}
+					values[i*kinds+j] = pairs[i][j] * (share*n.pot - n.put[p])
 				}
-				out[i] = s
 			}
+			kept[key{n, p}] = values
+		}
+		for i := range kinds {
+			row := values[i*kinds : (i+1)*kinds]
+			s := 0.0
+			for j, o := range opp {
+				s += row[j] * o
+			}
+			out[i] = s
 		}
 	}
 }

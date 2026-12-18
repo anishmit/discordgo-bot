@@ -135,7 +135,7 @@
 </body>
 </html>{{end}}
 
-{{define "level"}}{{with .Level}}<span class="pill bot">{{.}}</span>{{end}}{{end}}
+{{define "tag"}}{{with .Tag}}<span class="pill bot">{{.}}</span>{{end}}{{end}}
 
 {{define "nav"}}<nav><a class="brand" href="/poker">♠ Poker</a>{{with .}}<span class="crumb name">/ {{.}}</span>{{end}}<a class="navlink" href="/poker/guide">Guide</a></nav>{{end}}
 
@@ -191,7 +191,7 @@
     {{range .Recent}}
     <a class="row" href="/poker/games/{{.ID}}">
       <img class="avatar" src="{{.Winner.Avatar}}" alt="">
-      <div class="grow"><div class="name"><b>{{.Winner.Name}}</b>{{template "level" .Winner}} beat <b>{{.Loser.Name}}</b>{{template "level" .Loser}}</div><div class="muted small">{{.When}} · {{.Hands}} {{if eq .Hands 1}}hand{{else}}hands{{end}}{{if .Conceded}} · conceded{{end}}</div></div>
+      <div class="grow"><div class="name"><b>{{.Winner.Name}}</b>{{template "tag" .Winner}} beat <b>{{.Loser.Name}}</b>{{template "tag" .Loser}}</div><div class="muted small">{{.When}} · {{.Hands}} {{if eq .Hands 1}}hand{{else}}hands{{end}}{{if .Conceded}} · conceded{{end}}</div></div>
       <span class="chev">›</span>
     </a>
     {{end}}
@@ -239,7 +239,7 @@
     {{range .Played}}
     <a class="row" href="/poker/games/{{.ID}}">
       <img class="avatar" src="{{.Opponent.Avatar}}" alt="">
-      <div class="grow"><div class="name">vs <b>{{.Opponent.Name}}</b>{{template "level" .Opponent}}</div><div class="muted small">{{.When}} · {{.Hands}} {{if eq .Hands 1}}hand{{else}}hands{{end}}{{if .Conceded}} · conceded{{end}}</div></div>
+      <div class="grow"><div class="name">vs <b>{{.Opponent.Name}}</b>{{template "tag" .Opponent}}</div><div class="muted small">{{.When}} · {{.Hands}} {{if eq .Hands 1}}hand{{else}}hands{{end}}{{if .Conceded}} · conceded{{end}}</div></div>
       {{if .Won}}<span class="pill won">Won</span>{{else}}<span class="pill lost">Lost</span>{{end}}
       <span class="chev">›</span>
     </a>
@@ -262,7 +262,7 @@
 </main>
 {{template "end"}}{{end}}
 
-{{define "side"}}<a class="side"{{if not .Player.Bot}} href="/poker/players/{{.Player.ID}}"{{end}}><img class="avatar big" src="{{.Player.Avatar}}" alt=""><span class="side-name name">{{.Player.Name}}</span><span class="pills">{{template "level" .Player}}{{if .Won}}<span class="pill won">Winner</span>{{end}}</span></a>{{end}}
+{{define "side"}}<a class="side"{{if not .Player.Bot}} href="/poker/players/{{.Player.ID}}"{{end}}><img class="avatar big" src="{{.Player.Avatar}}" alt=""><span class="side-name name">{{.Player.Name}}</span><span class="pills">{{template "tag" .Player}}{{if .Won}}<span class="pill won">Winner</span>{{end}}</span></a>{{end}}
 
 {{define "facts"}}{{range $n, $f := .}}{{if $n}}<span class="sep">·</span>{{end}}<span class="fact"><span class="fl">{{$f.Label}}</span> {{with $f.Work}}{{.}} = {{end}}<b class="{{$f.Class}}">{{$f.Result}}</b></span>{{end}}{{end}}
 
@@ -395,11 +395,7 @@
 
   <h2>Bot</h2>
   <div class="panel scroll">
-    <table class="terms">
-      <tr><td>Easy</td><td colspan="2">Raises good hands, calls when its equity beats the pot odds, bluffs about 10% of the time.</td></tr>
-      <tr><td>Medium</td><td colspan="2">Push/fold Nash chart at 20 bb or less; reads your folds, bets and all-ins and adjusts.</td></tr>
-      <tr><td>Hard</td><td colspan="2">Plays a game-theory solution: solved preflop ranges, and each betting round after the flop solved live (CFR+) against your likely hands. It remembers the betting, never the cards, of your last 600 hands, earlier matches included, and leans toward exploiting how you play.</td></tr>
-    </table>
+    <p>Plays a game-theory solution: solved preflop ranges, and each betting round after the flop solved live (discounted CFR) against your likely hands. It remembers your last 600 hands (cards only from showdowns) and exploits how often you fold to each bet size and how often your bets are bluffs.</p>
     <p class="muted small" style="margin-top:10px">Bot matches are listed but don't count toward records or stats.</p>
   </div>
 

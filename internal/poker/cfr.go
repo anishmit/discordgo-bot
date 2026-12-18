@@ -1,6 +1,11 @@
 package poker
 
-// The hard bot plays a game-theory solution it works out with counterfactual regret minimization (CFR+): it plays a
+import (
+	"math"
+	"slices"
+)
+
+// The bot plays a game-theory solution it works out with counterfactual regret minimization (CFR): it plays a
 // betting round over and over against itself, and for every hand it could hold shifts its play toward the moves it
 // regrets not making, until neither side can do better by changing its play. The average of that play is the
 // solution.
@@ -60,6 +65,9 @@ type cfr struct {
 	pull []float64
 	// strat, vals and reach are scratch space for each node.
 	strat, vals, reach [][]float64
+	// weight is how much this round counts toward the average, and keep how much of the positive regrets so far it
+	// keeps.
+	weight, keep float64
 }
 
 func newCFR(nodes []tnode, hands int, eval func(n *tnode, p int, opp, out []float64), start [2][]float64) *cfr {
@@ -82,12 +90,16 @@ func newCFR(nodes []tnode, hands int, eval func(n *tnode, p int, opp, out []floa
 	return c
 }
 
-// run plays iterations rounds of CFR+ for both players.
+// run plays iterations rounds for both players, discounted (DCFR): each round first shrinks the regrets built up
+// so far, the negative ones by half and the positive ones less and less, and the average weighs round t by t², so
+// the poor early rounds soon stop counting. It lands as close to a solution as CFR+ in a third of the rounds.
 func (c *cfr) run(iterations int) {
 	out := make([]float64, c.hands)
 	for t := 1; t <= iterations; t++ {
+		x := math.Pow(float64(t-1), 1.5)
+		c.weight, c.keep = float64(t)*float64(t), x/(x+1)
 		for p := range 2 {
-			c.value(0, p, c.start[p], c.start[1-p], out, float64(t))
+			c.value(0, p, c.start[p], c.start[1-p], out)
 		}
 	}
 }
@@ -100,11 +112,11 @@ func (c *cfr) current(i int, mixed bool) []float64 {
 	for x := range h {
 		sum := 0.0
 		for a := range k {
-			sum += r[a*h+x]
+			sum += max(r[a*h+x], 0)
 		}
 		for a := range k {
 			if sum > 0 {
-				s[a*h+x] = r[a*h+x] / sum
+				s[a*h+x] = max(r[a*h+x], 0) / sum
 			} else {
 				s[a*h+x] = 1 / float64(k)
 			}
@@ -120,7 +132,7 @@ func (c *cfr) current(i int, mixed bool) []float64 {
 
 // value fills out with the counterfactual value of each of p's hands at node i, where mine and opp are how likely
 // each player is to hold each hand and to have played to i.
-func (c *cfr) value(i, p int, mine, opp, out []float64, weight float64) {
+func (c *cfr) value(i, p int, mine, opp, out []float64) {
 	n := &c.nodes[i]
 	if n.kind != choice {
 		c.eval(n, p, opp, out)
@@ -135,7 +147,7 @@ func (c *cfr) value(i, p int, mine, opp, out []float64, weight float64) {
 				reach[x] = opp[x] * s[a*h+x]
 			}
 			child := vals[:h]
-			c.value(n.next[a], p, mine, reach, child, weight)
+			c.value(n.next[a], p, mine, reach, child)
 			for x := range h {
 				out[x] += child[x]
 			}
@@ -146,7 +158,7 @@ func (c *cfr) value(i, p int, mine, opp, out []float64, weight float64) {
 		for x := range h {
 			reach[x] = mine[x] * s[a*h+x]
 		}
-		c.value(n.next[a], p, reach, opp, vals[a*h:(a+1)*h], weight)
+		c.value(n.next[a], p, reach, opp, vals[a*h:(a+1)*h])
 	}
 	r, tot := c.regret[i], c.total[i]
 	for x := range h {
@@ -156,8 +168,14 @@ func (c *cfr) value(i, p int, mine, opp, out []float64, weight float64) {
 		}
 		out[x] = v
 		for a := range k {
-			r[a*h+x] = max(r[a*h+x]+vals[a*h+x]-v, 0)
-			tot[a*h+x] += weight * mine[x] * s[a*h+x]
+			old := r[a*h+x]
+			if old > 0 {
+				old *= c.keep
+			} else {
+				old /= 2
+			}
+			r[a*h+x] = old + vals[a*h+x] - v
+			tot[a*h+x] += c.weight * mine[x] * s[a*h+x]
 		}
 	}
 }
@@ -182,12 +200,11 @@ func (c *cfr) average(i int) []float64 {
 	return avg
 }
 
-// betting builds the tree of a betting round. bets are what each player has put in this round, behind what each has
-// left, pot every chip in the hand, and actor who acts first. sizes gives the totals a player may raise to, besides
-// all in, after raises raises this round. end is the kind of node a round that ends with chips behind becomes.
+// betting builds the tree of a betting round. sizes gives the totals the player to act in a state may bet or raise
+// to, all in being most. end is the kind of node a round that ends with chips behind becomes.
 type betting struct {
 	nodes []tnode
-	sizes func(bet, faced, behind, pot float64, raises int) []float64
+	sizes func(s bettingState, most float64) []float64
 	end   nodeKind
 }
 
@@ -251,12 +268,13 @@ func (b *betting) build(s bettingState) int {
 		}
 	}
 	if most > s.bets[them] {
-		sizes := b.sizes(s.bets[me], s.bets[them], s.behind[me], s.pot, s.raises)
+		sizes := b.sizes(s, most)
 		if extra > 0 {
 			sizes = append(sizes, min(extra, most))
 		}
-		for _, to := range append(sizes, most) {
-			if to <= s.bets[them] || to > most || (to < most && slicesContainsMove(moves, to)) {
+		slices.Sort(sizes)
+		for _, to := range sizes {
+			if to <= s.bets[them] || to > most || slicesContainsMove(moves, to) {
 				continue
 			}
 			raise := s
@@ -279,7 +297,7 @@ func (b *betting) build(s bettingState) int {
 
 func slicesContainsMove(moves []tmove, to float64) bool {
 	for _, m := range moves {
-		if m.to == to {
+		if (m.action == Bet || m.action == Raise) && math.Abs(m.to-to) < 1e-9 {
 			return true
 		}
 	}

@@ -149,7 +149,7 @@ var globalCommands = []*discordgo.ApplicationCommand{
 					{
 						Type:        discordgo.ApplicationCommandOptionUser,
 						Name:        "opponent",
-						Description: "Who to play against. Pick me to play a bot at the difficulty you choose",
+						Description: "Who to play against. Pick me to play the bot",
 						Required:    true,
 					},
 				},

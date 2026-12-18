@@ -44,9 +44,9 @@ type runout struct {
 }
 
 // runouts lists the ways the board can finish that a betting round's end is valued over: the board itself on the
-// river, and otherwise up to samples cards or pairs of cards to come, drawn the same way for the same board.
-func (s *comboSpace) runouts(samples int) []runout {
-	missing := 5 - len(s.board)
+// river, every river card on the turn, and on the flop every turn card with rivers river cards each, drawn the same
+// way for the same board, so the turn, which settles most draws, is never left to chance.
+func (s *comboSpace) runouts(rivers int) []runout {
 	var deck []Card
 	var dead [52]bool
 	for _, c := range s.board {
@@ -58,28 +58,26 @@ func (s *comboSpace) runouts(samples int) []runout {
 		}
 	}
 	var boards [][]Card
-	switch missing {
-	case 0:
+	switch len(s.board) {
+	case 5:
 		boards = [][]Card{s.board}
-	case 1:
+	case 4:
 		for _, c := range deck {
 			boards = append(boards, append(slices.Clone(s.board), c))
 		}
 	default:
-		for i, c := range deck {
-			for _, d := range deck[i+1:] {
-				boards = append(boards, append(slices.Clone(s.board), c, d))
-			}
-		}
-	}
-	if len(boards) > samples {
 		var seed uint64
 		for _, c := range s.board {
 			seed = seed*53 + uint64(c) + 1
 		}
 		rng := rand.New(rand.NewPCG(seed, 99))
-		rng.Shuffle(len(boards), func(i, j int) { boards[i], boards[j] = boards[j], boards[i] })
-		boards = boards[:samples]
+		for i, turn := range deck {
+			rest := slices.Concat(deck[:i], deck[i+1:])
+			rng.Shuffle(len(rest), func(a, b int) { rest[a], rest[b] = rest[b], rest[a] })
+			for _, river := range rest[:rivers] {
+				boards = append(boards, append(slices.Clone(s.board), turn, river))
+			}
+		}
 	}
 	outs := make([]runout, len(boards))
 	scores := make([]uint32, len(s.cards))
@@ -205,39 +203,52 @@ func postflopEval(s *comboSpace, outs []runout, stack float64) func(n *tnode, p 
 	}
 }
 
-// postflopSizes are the bets the solution considers after the flop besides all in, in chips: two thirds of the pot
-// on the flop and turn, half the pot and the whole pot on the river, and raises to three times the bet faced, once
-// a round on the flop and turn and twice on the river. A size that would put in 60% of the most that can go in is
-// left to all in.
-func postflopSizes(river bool) func(bet, faced, behind, pot float64, raises int) []float64 {
-	return func(bet, faced, behind, pot float64, raises int) []float64 {
-		most := bet + behind
+// postflopBets are the bets the solution considers on each street after the flop, as shares of the pot, by the
+// number of shared cards, and postflopAllIn how many times the pot, after calling, going all in may risk.
+var (
+	postflopBets  = [...][]float64{3: {0.33, 0.75}, 4: {0.6, 1.2}, 5: {0.4, 0.8, 1.5}}
+	postflopAllIn = [...]float64{3: 1.2, 4: 1.8, 5: 2.5}
+)
+
+// postflopSizes are the totals the solution considers betting or raising to after the flop with cards shared cards:
+// the street's bets, and a raise to three times the bet faced, which can be raised once more. A size that would put in 60% of the most that can go in goes all in instead. Going all in is left out where
+// it risks much more than the pot, since a player only gets called there by hands that beat them.
+func postflopSizes(cards int) func(s bettingState, most float64) []float64 {
+	return func(s bettingState, most float64) []float64 {
+		bet, faced := s.bets[s.actor], s.bets[1-s.actor]
 		var sizes []float64
 		switch {
-		case faced == 0 && river:
-			sizes = []float64{pot / 2, pot}
 		case faced == 0:
-			sizes = []float64{2 * pot / 3}
-		case raises < 2 || river && raises < 3:
-			sizes = []float64{3 * faced}
+			for _, share := range postflopBets[cards] {
+				sizes = append(sizes, share*s.pot)
+			}
+		case s.raises < 3:
+			sizes = append(sizes, 3*faced-2*bet)
 		}
 		var keep []float64
+		allIn := most-faced <= postflopAllIn[cards]*(s.pot+faced-bet)
 		for _, to := range sizes {
-			if to < 0.6*most {
-				keep = append(keep, to)
+			if to >= 0.6*most {
+				allIn = true
+				continue
 			}
+			keep = append(keep, to)
+		}
+		if allIn {
+			keep = append(keep, most)
 		}
 		return keep
 	}
 }
 
-// postflopTree is a betting round after the flop from state s, ending in a showdown on the river.
-func postflopTree(s bettingState, river bool) []tnode {
+// postflopTree is a betting round after the flop from state s with cards shared cards, ending in a showdown on the
+// river.
+func postflopTree(s bettingState, cards int) []tnode {
 	end := leaf
-	if river {
+	if cards == 5 {
 		end = showdown
 	}
-	b := &betting{sizes: postflopSizes(river), end: end}
+	b := &betting{sizes: postflopSizes(cards), end: end}
 	b.build(s)
 	return b.nodes
 }

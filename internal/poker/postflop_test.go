@@ -21,7 +21,8 @@ func TestShowdownShares(t *testing.T) {
 				board = []Card{0, 1, 2, 3, 4} // a board full of ties
 			}
 			s := newComboSpace(board)
-			outs := s.runouts(3)
+			outs := s.runouts(1)
+			outs = outs[:min(len(outs), 3)]
 			opp := make([]float64, len(s.cards))
 			for i := range opp {
 				opp[i] = rng.Float64()

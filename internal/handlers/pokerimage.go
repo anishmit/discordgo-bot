@@ -57,7 +57,7 @@ type pokerSeatView struct {
 	Tag, TagClass string
 	Cards         []pokerCardView
 	Hidden        bool
-	// Badge is the bot's level, on the bot's seat.
+	// Badge marks the bot's seat.
 	Badge string
 }
 
@@ -193,7 +193,7 @@ func (t *pokerTable) tableView(viewer int) pokerTableView {
 			v.Side, v.Hidden, v.Cards = "bottom", false, pokerCardViews(s.Cards[:]...)
 		}
 		if t.isBot(seat) {
-			v.Badge = pokerBotName(t.bot.level.String())
+			v.Badge = "Bot"
 		}
 		for _, m := range slices.Backward(g.Moves) {
 			if m.Street != g.Street {
@@ -248,7 +248,7 @@ func (t *pokerTable) lastView(r *poker.Result) *pokerLastView {
 func (t *pokerTable) resultView(game *pokerGame) pokerResultView {
 	view := pokerResultView{Winner: t.names[game.Winner], Reason: pokerEnding(game), Names: t.names}
 	for seat, player := range game.Players {
-		view.Badges[seat] = player.Level()
+		view.Badges[seat] = player.Tag()
 	}
 	view.Rows = pokerResultRows(game)
 	if n := len(game.Hands); n > 0 && !game.Conceded {
