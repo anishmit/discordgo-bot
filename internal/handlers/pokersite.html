@@ -388,14 +388,14 @@
     <ul class="rules">
       <li>Heads-up no-limit Texas hold'em. Each player gets two private cards; five shared cards come in three steps: the <b>flop</b> (3), <b>turn</b> (1) and <b>river</b> (1). <b>Preflop</b> is the betting before them.</li>
       <li>A hand is the best five of your seven cards. Best to worst: straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card.</li>
-      <li>The <b>button</b> posts the small blind, acts first preflop and last after. Blinds start at {{.Small}}/{{.Big}} and rise every {{.Every}} hands. Each player starts with {{.Stack}} chips; the match ends when one has them all.</li>
+      <li>The <b>button</b> posts the small blind, acts first preflop and last after. Between players, blinds start at {{.Small}}/{{.Big}} and rise every {{.Every}} hands; each starts with {{.Stack}} chips and the match ends when one has them all.</li>
       <li>Moves: fold, check, call, bet or raise. Results are in big blinds (bb), so hands at different blinds compare.</li>
     </ul>
   </div>
 
   <h2>Bot</h2>
   <div class="panel scroll">
-    <p>Plays a game-theory solution: solved preflop ranges, and each betting round after the flop solved live (discounted CFR) against your likely hands. It remembers your last 600 hands (cards only from showdowns) and exploits how often you fold to each bet size and how often your bets are bluffs.</p>
+    <p>Matches against the bot are played against <a href="https://slumbot.com">Slumbot</a>, Eric Jackson's heads-up no-limit bot, a standard benchmark in poker AI research. Its server deals the cards. Every hand starts at {{.SlumbotStack}} chips each with blinds {{.SlumbotSmall}}/{{.SlumbotBig}}, and the first player to win {{.SlumbotStack}} overall takes the match.</p>
     <p class="muted small" style="margin-top:10px">Bot matches are listed but don't count toward records or stats.</p>
   </div>
 

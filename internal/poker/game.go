@@ -64,7 +64,8 @@ type Result struct {
 	Showdown   bool
 	Best       [2]Hand `json:"-"`
 	Won        [2]int
-	// Stacks are what each seat had once the hand was paid out.
+	// Start is what each seat had as the hand began, and Stacks what each had once it was paid out.
+	Start  [2]int `json:"start,omitempty"`
 	Stacks [2]int
 }
 
@@ -90,12 +91,19 @@ type Game struct {
 	History []*Result
 	Winner  int
 
+	// Net is what each seat has won or lost in a match whose stacks start over every hand.
+	Net [2]int
+
 	pot      int
 	minRaise int
 	deck     []Card
 	shuffle  func() []Card
-	// initial is what each seat had as the match began.
-	initial [2]int
+	// initial is what each seat had as the match began, and start as the hand began.
+	initial, start [2]int
+	// dealt is set for a match whose hands are dealt from outside: every hand starts with the initial stacks at
+	// blinds, and the match goes to the first seat to win a whole stack.
+	dealt  bool
+	blinds [2]int
 }
 
 func NewGame(button int) *Game {
@@ -111,17 +119,57 @@ func newGame(button int, stacks [2]int, shuffle func() []Card) *Game {
 	return g
 }
 
+// NewDealtGame is a match whose cards come from outside, one hand at a time with Deal: every hand starts with stack
+// chips each at blinds small and big, and the first seat to win stack chips overall wins the match.
+func NewDealtGame(stack, small, big int) *Game {
+	g := &Game{Winner: -1, initial: [2]int{stack, stack}, dealt: true, blinds: [2]int{small, big}}
+	g.Seats[0].Stack, g.Seats[1].Stack = stack, stack
+	return g
+}
+
+// Waiting is whether a dealt match is between hands, waiting for the next one.
+func (g *Game) Waiting() bool {
+	return g.dealt && !g.Over() && (g.Hands == 0 || g.Last != nil && g.Last.Number == g.Hands)
+}
+
+// Deal starts the next hand of a dealt match with button on the button and the seats' cards. The board comes from
+// Prepare as the hand needs it.
+func (g *Game) Deal(button int, cards [2][2]Card) {
+	g.Button = button
+	g.deck = nil
+	for i := range g.Seats {
+		g.Seats[i].Stack = g.initial[i]
+	}
+	g.shuffle = func() []Card { return []Card{cards[0][0], cards[0][1], cards[1][0], cards[1][1]} }
+	g.deal()
+}
+
+// Prepare gives a dealt hand its shared cards so far, and Reveal a seat's cards once they're turned over, both ahead
+// of the moves that need them.
+func (g *Game) Prepare(board []Card) {
+	if len(board) > len(g.Board) {
+		g.deck = slices.Clone(board[len(g.Board):])
+	}
+}
+
+func (g *Game) Reveal(seat int, cards [2]Card) {
+	g.Seats[seat].Cards = cards
+}
+
 func Blinds(level int) (small, big int) {
 	blinds := blindLevels[min(level, len(blindLevels)-1)]
 	return blinds[0], blinds[1]
 }
 
 func (g *Game) Blinds() (small, big int) {
+	if g.dealt {
+		return g.blinds[0], g.blinds[1]
+	}
 	return Blinds((g.Hands - 1) / HandsPerLevel)
 }
 
 func (g *Game) BlindsRose() bool {
-	if g.Hands == 1 {
+	if g.Hands == 1 || g.dealt {
 		return false
 	}
 	_, big := g.Blinds()
@@ -149,24 +197,27 @@ func (g *Game) Options() Options {
 	return opts
 }
 
-// Act takes to, the seat's total bet, for a bet or raise. Bet and Raise both work either way.
-func (g *Game) Act(seat int, action Action, to int) error {
-	if g.Over() || seat != g.ToAct {
-		return ErrNotYourTurn
-	}
-	o := g.Options()
-	legal := false
+// Allows is whether a move is legal with these options, to being the total for a bet or raise.
+func (o Options) Allows(action Action, to int) bool {
 	switch action {
 	case Fold:
-		legal = true
+		return true
 	case Check:
-		legal = o.Call == 0
+		return o.Call == 0
 	case Call:
-		legal = o.Call > 0
+		return o.Call > 0
 	case Bet, Raise:
-		legal = o.CanRaise && to >= o.MinRaise && to <= o.MaxRaise
+		return o.CanRaise && to >= o.MinRaise && to <= o.MaxRaise
 	}
-	if !legal {
+	return false
+}
+
+// Act takes to, the seat's total bet, for a bet or raise. Bet and Raise both work either way.
+func (g *Game) Act(seat int, action Action, to int) error {
+	if g.Over() || g.Waiting() || seat != g.ToAct {
+		return ErrNotYourTurn
+	}
+	if !g.Options().Allows(action, to) {
 		return ErrIllegal
 	}
 	g.act(action, to)
@@ -293,6 +344,7 @@ func (g *Game) result() *Result {
 		Board:  g.Board,
 		Cards:  [2][2]Card{g.Seats[0].Cards, g.Seats[1].Cards},
 		Moves:  g.Moves,
+		Start:  g.start,
 	}
 }
 
@@ -304,6 +356,18 @@ func (g *Game) finish(r *Result) {
 	r.Stacks = [2]int{g.Seats[0].Stack, g.Seats[1].Stack}
 	g.Last = r
 	g.History = append(g.History, r)
+	if g.dealt {
+		for i := range g.Net {
+			g.Net[i] += r.Stacks[i] - r.Start[i]
+		}
+		switch {
+		case g.Net[0] >= g.initial[0]:
+			g.Winner = 0
+		case g.Net[1] >= g.initial[1]:
+			g.Winner = 1
+		}
+		return
+	}
 	switch {
 	case g.Seats[0].Stack == 0:
 		g.Winner = 1
@@ -317,6 +381,7 @@ func (g *Game) finish(r *Result) {
 
 func (g *Game) deal() {
 	g.Hands++
+	g.start = [2]int{g.Seats[0].Stack, g.Seats[1].Stack}
 	g.deck = g.shuffle()
 	g.Street, g.Board, g.Moves = Preflop, nil, nil
 	for i := range g.Seats {

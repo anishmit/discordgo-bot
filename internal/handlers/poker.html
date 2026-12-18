@@ -136,7 +136,7 @@
 {{define "table"}}{{template "head"}}
 <div id="poker">
   <div class="stage">
-    <div class="info">Hand <b>{{.Hand}}</b> &nbsp;·&nbsp; Blinds <b>{{.Small}}/{{.Big}}</b>{{if .BlindsUp}}<span class="up">Up</span>{{end}}</div>
+    <div class="info">Hand <b>{{.Hand}}</b> &nbsp;·&nbsp; Blinds <b>{{.Small}}/{{.Big}}</b>{{if .BlindsUp}}<span class="up">Up</span>{{end}}{{with .Match}} &nbsp;·&nbsp; {{.}}{{end}}</div>
     <div class="rail"><div class="felt"></div></div>
     {{range .Seats}}
       {{if .Bet}}<div class="bet {{.Side}}"><span class="chip"></span>{{.Bet}}</div>{{end}}

@@ -64,11 +64,13 @@ type pokerSeatView struct {
 type pokerTableView struct {
 	Hand, Small, Big, Pot int
 	BlindsUp              bool
-	Board                 []pokerCardView
-	Slots                 []struct{}
-	Seats                 []pokerSeatView
-	Holding               string
-	Last                  *pokerLastView
+	// Match is how a match against Slumbot stands.
+	Match   string
+	Board   []pokerCardView
+	Slots   []struct{}
+	Seats   []pokerSeatView
+	Holding string
+	Last    *pokerLastView
 }
 
 type pokerShownHand struct {
@@ -173,6 +175,7 @@ func (t *pokerTable) tableView(viewer int) pokerTableView {
 		Slots:    make([]struct{}, 5-len(g.Board)),
 		Holding:  pokerCapitalize(poker.Describe(g.Seats[viewer].Cards, g.Board)),
 		Last:     t.lastView(g.Last),
+		Match:    t.matchText(viewer),
 	}
 	for _, seat := range [2]int{1 - viewer, viewer} {
 		s := g.Seats[seat]

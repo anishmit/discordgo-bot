@@ -86,13 +86,17 @@ type pokerTable struct {
 	bot *pokerBot
 }
 
-// pokerBot is the bot playing one seat of a match. Its moves come from the table, never from interactions. history
-// is the other player's latest hands from earlier matches, which the bot remembers: the betting, and the cards of
-// the hands that reached a showdown.
+// pokerBot is Slumbot's seat in a match against it. Its moves come from Slumbot, never from interactions. token is
+// Slumbot's session; pending holds the moves Slumbot has made that the table hasn't shown yet, each shown after a
+// moment as if it were thinking; busy is set while a move or a new hand is on its way to Slumbot; and winnings is
+// what Slumbot says the player won in a hand that's over, to check the table agrees.
 type pokerBot struct {
-	seat    int
-	rng     *rand.Rand
-	history []poker.Seen
+	seat     int
+	rng      *rand.Rand
+	token    string
+	pending  []slumbotMove
+	busy     bool
+	winnings *int
 }
 
 // A pokerView is a private message showing a player their table, reached through the webhook of one of their
@@ -203,26 +207,23 @@ func pokerPlay(s *discordgo.Session, i *discordgo.InteractionCreate, opponent *d
 	}
 }
 
-// pokerPlayBot deals a match against the bot, and the reply becomes the starter's table. A click on a difficulty
-// button from before the bot had one way of playing deals one too.
+// pokerPlayBot deals a match against Slumbot, and the reply becomes the starter's table. A click on a difficulty
+// button from before Slumbot played the bot's matches deals one too.
 func pokerPlayBot(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	starter, starterNick := i.User, ""
 	if i.Member != nil {
 		starter, starterNick = i.Member.User, i.Member.Nick
 	}
-	me, myNick := s.State.User, ""
-	if member, err := s.State.Member(i.GuildID, me.ID); err == nil {
-		myNick = member.Nick
-	}
+	me := s.State.User
 	t := &pokerTable{
 		id:      i.ID,
 		s:       s,
 		channel: i.ChannelID,
 		players: [2]string{starter.ID, me.ID},
-		names:   [2]string{cmp.Or(starterNick, starter.DisplayName()), cmp.Or(myNick, me.DisplayName())},
+		names:   [2]string{cmp.Or(starterNick, starter.DisplayName()), "Slumbot"},
 		avatars: [2]string{starter.AvatarURL("128"), me.AvatarURL("128")},
 		posts:   make(chan struct{}, 1),
-		game:    poker.NewGame(rand.IntN(2)),
+		game:    poker.NewDealtGame(slumbotStack, slumbotSmall, slumbotBig),
 		started: time.Now(),
 		bot:     &pokerBot{seat: 1, rng: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))},
 	}
@@ -237,7 +238,7 @@ func pokerPlayBot(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		Data: &discordgo.InteractionResponseData{
 			Flags:           discordgo.MessageFlagsIsComponentsV2 | discordgo.MessageFlagsEphemeral,
 			AllowedMentions: &discordgo.MessageAllowedMentions{},
-			Components:      []discordgo.MessageComponent{pokerText("Dealing a match against me…")},
+			Components:      []discordgo.MessageComponent{pokerText("Dealing your match against Slumbot…\n" + slumbotRules())},
 		},
 	}
 	if i.Type == discordgo.InteractionMessageComponent {
@@ -246,21 +247,8 @@ func pokerPlayBot(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	if t.respond(i, dealing) {
 		t.views[0], t.latest[0] = pokerView{via: i.Interaction, ref: "@original"}, i.Interaction
 	}
-	go t.remember(starter.ID)
 	go t.post()
 	t.changed()
-}
-
-// remember loads how the player has played their latest hands for the bot, which picks it up from its next move.
-func (t *pokerTable) remember(player string) {
-	history, err := pokerHistoryOf(player, 1-t.bot.seat)
-	if err != nil {
-		log.Println("Error loading a poker player's history", err)
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.bot.history = history
 }
 
 // pokerTableCommand brings back each of a player's tables, after the results of any matches they missed the end of.
@@ -283,7 +271,7 @@ func pokerTableCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		if n > 0 {
 			msg, err := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
 				Flags:           discordgo.MessageFlagsIsComponentsV2 | discordgo.MessageFlagsEphemeral,
-				Components:      []discordgo.MessageComponent{pokerText(fmt.Sprintf("Opening your match against <@%s>…", t.players[1-seat]))},
+				Components:      []discordgo.MessageComponent{pokerText(fmt.Sprintf("Opening your match against %s…", t.who(1-seat)))},
 				AllowedMentions: &discordgo.MessageAllowedMentions{},
 			})
 			if err != nil {
@@ -346,12 +334,8 @@ func pokerForget(m map[string][]*pokerTable, player string, t *pokerTable) {
 // already answers a player who tried to start another match against their opponent in this one.
 func (t *pokerTable) already(i *discordgo.InteractionCreate) {
 	opponent := 1 - slices.Index(t.players[:], interactionUserID(i))
-	who := fmt.Sprintf("<@%s>", t.players[opponent])
-	if t.isBot(opponent) {
-		who = "me"
-	}
 	t.privately(i, []discordgo.MessageComponent{
-		pokerText("You're already in a match against " + who + "."),
+		pokerText("You're already in a match against " + t.who(opponent) + "."),
 		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 			discordgo.Button{Label: "Open table", Style: discordgo.PrimaryButton, CustomID: t.customID("open")},
 		}},
@@ -360,6 +344,14 @@ func (t *pokerTable) already(i *discordgo.InteractionCreate) {
 
 func (t *pokerTable) isBot(seat int) bool {
 	return t.bot != nil && t.bot.seat == seat
+}
+
+// who names the player in seat in a message: a mention, or Slumbot.
+func (t *pokerTable) who(seat int) string {
+	if t.isBot(seat) {
+		return "Slumbot"
+	}
+	return "<@" + t.players[seat] + ">"
 }
 
 // deal starts the match. The opponent is asked to open their table, and then the starter's table is the answer to
@@ -498,33 +490,47 @@ func (t *pokerTable) play(i *discordgo.InteractionCreate, seat int, action strin
 		t.signal()
 		return
 	}
-	t.changed()
+	if t.bot == nil {
+		t.changed()
+	}
 }
 
+// act makes a player's move. Against Slumbot it goes to Slumbot first, and the table shows it once Slumbot answers.
 func (t *pokerTable) act(seat int, action, amount string, o poker.Options) string {
-	g := t.game
-	var err error
+	var move poker.Action
+	to := 0
 	switch action {
 	case "fold":
-		err = g.Act(seat, poker.Fold, 0)
+		move = poker.Fold
 	case "check":
-		err = g.Act(seat, poker.Check, 0)
+		move = poker.Check
 	case "call":
-		err = g.Act(seat, poker.Call, 0)
+		move = poker.Call
 	case "allin":
-		err = g.Act(seat, poker.Raise, o.MaxRaise)
+		move, to = poker.Raise, o.MaxRaise
 	case "amount":
-		to, convErr := strconv.Atoi(strings.NewReplacer(",", "", " ", "").Replace(amount))
-		if convErr != nil || to < o.MinRaise || to > o.MaxRaise {
+		n, err := strconv.Atoi(strings.NewReplacer(",", "", " ", "").Replace(amount))
+		if err != nil || n < o.MinRaise || n > o.MaxRaise {
 			return fmt.Sprintf("Pick an amount from %d to %d.", o.MinRaise, o.MaxRaise)
 		}
-		err = g.Act(seat, poker.Raise, to)
+		move, to = poker.Raise, n
 	default:
-		err = poker.ErrIllegal
-	}
-	if err != nil {
 		return "You can't do that right now."
 	}
+	if t.bot == nil {
+		if err := t.game.Act(seat, move, to); err != nil {
+			return "You can't do that right now."
+		}
+		return ""
+	}
+	switch {
+	case t.bot.busy:
+		return "Your move is on its way to Slumbot."
+	case !o.Allows(move, to):
+		return "You can't do that right now."
+	}
+	t.bot.busy = true
+	go t.slumbotSend(move, to)
 	return ""
 }
 
@@ -577,7 +583,7 @@ func (t *pokerTable) askConcede(i *discordgo.InteractionCreate, seat int) {
 	t.latest[seat] = i.Interaction
 	t.unprompt(seat)
 	t.privately(i, []discordgo.MessageComponent{
-		pokerText(fmt.Sprintf("Concede the match to <@%s>?", t.players[1-seat])),
+		pokerText(fmt.Sprintf("Concede the match to %s?", t.who(1-seat))),
 		discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 			discordgo.Button{Label: "Concede", Style: discordgo.DangerButton, CustomID: t.customID("resign")},
 		}},
@@ -596,44 +602,205 @@ func (t *pokerTable) concede(i *discordgo.InteractionCreate, seat int) {
 func (t *pokerTable) changed() {
 	t.seq++
 	t.dirty, t.moved = [2]bool{true, true}, true
+	g := t.game
+	if t.bot != nil && t.bot.winnings != nil && (g.Waiting() || g.Over()) {
+		if r, human := g.Last, 1-t.bot.seat; r != nil && r.Stacks[human]-r.Start[human] != *t.bot.winnings {
+			log.Printf("Slumbot says the player won %d in hand %d of match %s, the table %d", *t.bot.winnings, r.Number, t.id, r.Stacks[human]-r.Start[human])
+		}
+		t.bot.winnings = nil
+	}
 	switch {
-	case t.game.Over():
+	case g.Over():
 		t.over = true
 		t.free()
-	case t.isBot(t.game.ToAct):
-		wait := pokerBotThink(t.bot.rng)
-		if len(t.game.Moves) == 0 && t.game.Last != nil {
-			wait += pokerBotPause
+	case t.bot == nil:
+	case g.Waiting():
+		if !t.bot.busy {
+			wait := time.Duration(0)
+			if g.Last != nil {
+				wait = pokerBotPause
+			}
+			t.bot.busy = true
+			go t.slumbotDeal(time.Now().Add(wait))
 		}
-		view := t.game.View()
-		view.Past = append(slices.Clone(t.bot.history), view.Past...)
-		go t.botMove(t.seq, view, rand.New(rand.NewPCG(t.bot.rng.Uint64(), t.bot.rng.Uint64())), time.Now().Add(wait))
+	case g.ToAct == t.bot.seat && len(t.bot.pending) > 0:
+		go t.botMove(t.seq, time.Now().Add(pokerBotThink(t.bot.rng)))
 	}
 	t.signal()
 }
 
-// botMove works out the bot's move from view without holding the table, so the player's clicks never wait on it,
-// and makes it once the time it takes to think has passed, unless the table changed meanwhile.
-func (t *pokerTable) botMove(seq int, view poker.View, rng *rand.Rand, at time.Time) {
-	action, to := poker.Decide(view, rng)
+// botMove shows Slumbot's next move once the time it takes to think has passed, unless the table changed meanwhile.
+func (t *pokerTable) botMove(seq int, at time.Time) {
 	time.Sleep(time.Until(at))
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.seq != seq || t.over {
+	if t.seq != seq || t.over || len(t.bot.pending) == 0 {
 		return
 	}
-	if err := t.game.Act(t.bot.seat, action, to); err != nil {
-		log.Println("Error making the poker bot's move", err)
-		action = poker.Fold
-		if t.game.Options().Call == 0 {
-			action = poker.Check
-		}
-		if err := t.game.Act(t.bot.seat, action, 0); err != nil {
-			log.Println("Error making the poker bot's move", err)
-			return
-		}
+	m := t.bot.pending[0]
+	t.bot.pending = t.bot.pending[1:]
+	if err := t.game.Act(t.bot.seat, m.action, m.to); err != nil {
+		log.Printf("Error making Slumbot's move %+v in match %s: %v", m, t.id, err)
+		t.slumbotNearest(m)
 	}
 	t.changed()
+}
+
+// slumbotNearest makes the legal move nearest to a move of Slumbot's the table won't take, so the match goes on.
+func (t *pokerTable) slumbotNearest(m slumbotMove) {
+	g := t.game
+	o := g.Options()
+	switch {
+	case m.action == poker.Raise && o.CanRaise:
+		g.Act(t.bot.seat, poker.Raise, min(max(m.to, o.MinRaise), o.MaxRaise))
+	case o.Call > 0 && m.action != poker.Fold:
+		g.Act(t.bot.seat, poker.Call, 0)
+	case o.Call > 0:
+		g.Act(t.bot.seat, poker.Fold, 0)
+	default:
+		g.Act(t.bot.seat, poker.Check, 0)
+	}
+}
+
+// slumbotDeal asks Slumbot for the next hand at at and deals it.
+func (t *pokerTable) slumbotDeal(at time.Time) {
+	time.Sleep(time.Until(at))
+	hand, ok := t.slumbotAsk("new_hand", "")
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.bot.busy = false
+	if !ok || t.over {
+		return
+	}
+	human := 1 - t.bot.seat
+	hole, err := slumbotCards(hand.Hole)
+	if err != nil || len(hole) != 2 {
+		log.Printf("Slumbot dealt %v in match %s: %v", hand.Hole, t.id, err)
+		t.changed()
+		return
+	}
+	// Slumbot's cards stay with Slumbot until the hand is over, so its seat holds two others until then.
+	var cards [2][2]poker.Card
+	cards[human] = [2]poker.Card(hole)
+	for c, n := poker.Card(0), 0; n < 2; c++ {
+		if c != hole[0] && c != hole[1] {
+			cards[t.bot.seat][n] = c
+			n++
+		}
+	}
+	button := t.bot.seat
+	if hand.ClientPos == 1 {
+		button = human
+	}
+	t.bot.pending = nil
+	t.game.Deal(button, cards)
+	if err := t.slumbotApply(hand, nil); err != nil {
+		log.Printf("Error following Slumbot's hand in match %s: %v", t.id, err)
+	}
+	t.changed()
+}
+
+// slumbotSend sends the player's move to Slumbot and makes it on the table, followed by Slumbot's answer.
+func (t *pokerTable) slumbotSend(action poker.Action, to int) {
+	hand, ok := t.slumbotAsk("act", slumbotIncr(action, to))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.bot.busy = false
+	if !ok || t.over {
+		t.dirty[1-t.bot.seat] = true
+		t.signal()
+		return
+	}
+	if err := t.slumbotApply(hand, &slumbotMove{action: action, to: to}); err != nil {
+		log.Printf("Error following Slumbot's hand in match %s: %v", t.id, err)
+	}
+	t.changed()
+}
+
+// slumbotAsk asks Slumbot for a new hand, or to make the player's move incr, and keeps asking while it doesn't
+// answer, with a note on the player's table. It's false if Slumbot turned the request down or the match ended.
+func (t *pokerTable) slumbotAsk(endpoint, incr string) (slumbotHand, bool) {
+	wait := slumbotRetry
+	for {
+		t.mu.Lock()
+		request := map[string]string{}
+		if t.bot.token != "" {
+			request["token"] = t.bot.token
+		}
+		if endpoint == "act" {
+			request["incr"] = incr
+		}
+		over := t.over
+		t.mu.Unlock()
+		if over {
+			return slumbotHand{}, false
+		}
+		hand, err := slumbotCall(endpoint, request)
+		if err == nil {
+			return hand, true
+		}
+		log.Printf("Error asking Slumbot for %s in match %s: %v", endpoint, t.id, err)
+		t.mu.Lock()
+		human := 1 - t.bot.seat
+		refused := errors.Is(err, errSlumbotRefused)
+		if refused && endpoint == "new_hand" && t.bot.token != "" {
+			// A session Slumbot no longer knows starts over.
+			t.bot.token = ""
+			t.mu.Unlock()
+			continue
+		}
+		t.notices[human], t.dirty[human] = "Slumbot isn't answering. Trying again…", true
+		if refused {
+			t.notices[human] = "Slumbot didn't take that move. Try another."
+		}
+		t.signal()
+		t.mu.Unlock()
+		if refused {
+			return hand, false
+		}
+		time.Sleep(wait)
+		wait = min(2*wait, time.Minute)
+	}
+}
+
+// slumbotApply follows a hand Slumbot has answered with: the board so far, Slumbot's cards once the hand is over,
+// then the player's move if mine is set, and Slumbot's moves after it to show one at a time.
+func (t *pokerTable) slumbotApply(hand slumbotHand, mine *slumbotMove) error {
+	if hand.Token != "" {
+		t.bot.token = hand.Token
+	}
+	moves, err := slumbotMoves(hand.Action)
+	if err != nil {
+		return err
+	}
+	board, err := slumbotCards(hand.Board)
+	if err != nil {
+		return err
+	}
+	g := t.game
+	g.Prepare(board)
+	if hand.Winnings != nil {
+		t.bot.winnings = hand.Winnings
+		if cards, err := slumbotCards(hand.BotHole); err == nil && len(cards) == 2 {
+			g.Reveal(t.bot.seat, [2]poker.Card(cards))
+		}
+	}
+	known := len(g.Moves) + len(t.bot.pending)
+	if known > len(moves) {
+		return fmt.Errorf("slumbot has %d moves, the table %d", len(moves), known)
+	}
+	fresh := moves[known:]
+	if mine != nil {
+		if len(fresh) == 0 || fresh[0].action != mine.action {
+			return fmt.Errorf("slumbot didn't take the move %+v: %q", *mine, hand.Action)
+		}
+		if err := g.Act(1-t.bot.seat, fresh[0].action, fresh[0].to); err != nil {
+			return err
+		}
+		fresh = fresh[1:]
+	}
+	t.bot.pending = append(t.bot.pending, fresh...)
+	return nil
 }
 
 func (t *pokerTable) signal() {
@@ -654,6 +821,10 @@ func (t *pokerTable) post() {
 			t.finish()
 			return
 		}
+		if t.game.Hands == 0 {
+			t.mu.Unlock()
+			continue
+		}
 		actor := t.game.ToAct
 		var screens []pokerScreen
 		for _, seat := range [2]int{actor, 1 - actor} {
@@ -664,7 +835,7 @@ func (t *pokerTable) post() {
 		}
 		var prompt *pokerPrompt
 		if t.moved && !t.reachable(actor) && !t.isBot(actor) && t.prompts[actor] == "" {
-			prompt = &pokerPrompt{actor, fmt.Sprintf("<@%s>, it's your turn against <@%s>.", t.players[actor], t.players[1-actor]), "Open table"}
+			prompt = &pokerPrompt{actor, fmt.Sprintf("<@%s>, it's your turn against %s.", t.players[actor], t.who(1-actor)), "Open table"}
 		}
 		t.moved = false
 		t.mu.Unlock()
@@ -695,7 +866,7 @@ func (t *pokerTable) finish() {
 		log.Println("Error drawing poker result", err)
 	}
 	for seat := range t.players {
-		final.lines[seat] = fmt.Sprintf("**<@%s> won the match**", t.players[game.Winner])
+		final.lines[seat] = fmt.Sprintf("**%s won the match**", t.who(game.Winner))
 		if seat == game.Winner {
 			final.lines[seat] = "**You won the match!**"
 		}
@@ -723,7 +894,7 @@ func (t *pokerTable) finish() {
 		}
 	}
 	for _, seat := range missed {
-		t.ask(pokerPrompt{seat, fmt.Sprintf("<@%s>, your match against <@%s> is over.", t.players[seat], t.players[1-seat]), "See result"})
+		t.ask(pokerPrompt{seat, fmt.Sprintf("<@%s>, your match against %s is over.", t.players[seat], t.who(1-seat)), "See result"})
 	}
 	var wg sync.WaitGroup
 	for seat := range t.players {
@@ -990,7 +1161,14 @@ func (sc pokerScreen) draw() ([]discordgo.MessageComponent, []*discordgo.File) {
 // line is the text over a player's table, saying whose turn it is and what just happened.
 func (t *pokerTable) line(seat int) string {
 	g := t.game
-	text := fmt.Sprintf("Waiting for <@%s>", t.players[g.ToAct])
+	if g.Waiting() {
+		text := "Dealing the next hand"
+		if g.Last != nil {
+			text += " · last hand, " + t.winnerText(seat, g.Last)
+		}
+		return text
+	}
+	text := "Waiting for " + t.who(g.ToAct)
 	if seat == g.ToAct {
 		text = "**Your turn**"
 	}
@@ -1007,7 +1185,7 @@ func (t *pokerTable) line(seat int) string {
 }
 
 func (t *pokerTable) moveText(viewer int, m poker.Move) string {
-	who, is := fmt.Sprintf("<@%s>", t.players[m.Seat]), "is"
+	who, is := t.who(m.Seat), "is"
 	if m.Seat == viewer {
 		who, is = "you", "are"
 	}
@@ -1036,14 +1214,14 @@ func (t *pokerTable) winnerText(viewer int, r *poker.Result) string {
 	if w == viewer {
 		return fmt.Sprintf("you won the **%d** pot", r.Won[w])
 	}
-	return fmt.Sprintf("<@%s> won the **%d** pot", t.players[w], r.Won[w])
+	return fmt.Sprintf("%s won the **%d** pot", t.who(w), r.Won[w])
 }
 
 func (t *pokerTable) controls(seat int) []discordgo.MessageComponent {
 	concede := discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 		discordgo.Button{Label: "Concede", Style: discordgo.SecondaryButton, CustomID: t.customID("concede")},
 	}}
-	if t.game.ToAct != seat {
+	if t.game.ToAct != seat || t.game.Waiting() || t.bot != nil && t.bot.busy {
 		return []discordgo.MessageComponent{concede}
 	}
 	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: t.actionButtons()}, concede}
@@ -1081,7 +1259,7 @@ func (t *pokerTable) details(seat int) string {
 	cards := g.Seats[seat].Cards
 	fmt.Fprintf(&b, "Pot **%d**\nYour cards %s, %s", g.Pot(), pokerCards(cards[:]...), poker.Describe(cards, g.Board))
 	for _, s := range [2]int{seat, 1 - seat} {
-		fmt.Fprintf(&b, "\n<@%s> **%d** chips", t.players[s], g.Seats[s].Stack)
+		fmt.Fprintf(&b, "\n%s **%d** chips", t.who(s), g.Seats[s].Stack)
 		if bet := g.Seats[s].Bet; bet > 0 {
 			fmt.Fprintf(&b, " · bet %d", bet)
 		}
@@ -1091,14 +1269,31 @@ func (t *pokerTable) details(seat int) string {
 	if g.BlindsRose() {
 		b.WriteString(", up this hand")
 	}
+	if match := t.matchText(seat); match != "" {
+		b.WriteString(" · " + match)
+	}
 	return b.String()
+}
+
+// matchText is how a match against Slumbot stands for the player in seat, whose stacks start over every hand.
+func (t *pokerTable) matchText(seat int) string {
+	if t.bot == nil {
+		return ""
+	}
+	switch net := t.game.Net[seat]; {
+	case net > 0:
+		return fmt.Sprintf("You're up %s of %s", pokerThousands(net), pokerThousands(slumbotStack))
+	case net < 0:
+		return fmt.Sprintf("You're down %s of %s", pokerThousands(-net), pokerThousands(slumbotStack))
+	}
+	return "Even · first to win " + pokerThousands(slumbotStack)
 }
 
 // statsText compares the players' stats for the end of a match that couldn't be drawn.
 func (t *pokerTable) statsText(game *pokerGame) string {
 	var lines []string
 	for _, row := range pokerResultRows(game) {
-		lines = append(lines, fmt.Sprintf("%s: <@%s> **%s** · <@%s> **%s**", row.Name, t.players[0], row.Values[0].Text, t.players[1], row.Values[1].Text))
+		lines = append(lines, fmt.Sprintf("%s: %s **%s** · %s **%s**", row.Name, t.who(0), row.Values[0].Text, t.who(1), row.Values[1].Text))
 	}
 	return strings.Join(lines, "\n")
 }

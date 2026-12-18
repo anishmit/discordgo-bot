@@ -589,3 +589,58 @@ func TestRandomMatches(t *testing.T) {
 		}
 	}
 }
+
+// TestDealtGame plays a match whose cards come from outside: stacks start over every hand, the board arrives as it's
+// needed, and the first seat to win a whole stack takes the match.
+func TestDealtGame(t *testing.T) {
+	g := NewDealtGame(20000, 50, 100)
+	if !g.Waiting() || g.Act(0, Call, 0) == nil {
+		t.Fatal("a dealt match waits for its first hand")
+	}
+	cards := [2][2]Card{[2]Card(parseCards(t, "As Ad")), [2]Card(parseCards(t, "2c 7d"))}
+	g.Deal(0, cards)
+	if g.Waiting() || g.ToAct != 0 || g.Seats[0].Bet != 50 || g.Seats[1].Bet != 100 {
+		t.Fatalf("the button should be first to act after the blinds: %+v", g.Seats)
+	}
+	mustAct(t, g, 0, Raise, 300)
+	g.Prepare(parseCards(t, "Kh 9c 4s"))
+	mustAct(t, g, 1, Call, 0)
+	if len(g.Board) != 3 || g.Board[0] != parseCards(t, "Kh")[0] {
+		t.Fatalf("the flop should come from the cards given: %v", g.Board)
+	}
+	mustAct(t, g, 1, Check, 0)
+	mustAct(t, g, 0, Raise, 400)
+	mustAct(t, g, 1, Fold, 0)
+	if !g.Waiting() || g.Net != [2]int{300, -300} || g.Last.Start != [2]int{20000, 20000} || g.Last.Stacks != [2]int{20300, 19700} {
+		t.Fatalf("the hand should end with seat 0 up 300: net %v, start %v, stacks %v", g.Net, g.Last.Start, g.Last.Stacks)
+	}
+	g.Deal(1, cards)
+	if g.Seats[0].Stack != 19900 || g.Seats[1].Stack != 19950 || g.Hands != 2 {
+		t.Fatalf("stacks should start over every hand: %+v", g.Seats)
+	}
+	mustAct(t, g, 1, Raise, 20000)
+	g.Prepare(parseCards(t, "Kh 9c 4s 3d 2s"))
+	g.Reveal(1, [2]Card(parseCards(t, "Ks Kd")))
+	mustAct(t, g, 0, Call, 0)
+	if g.Over() || g.Net != [2]int{-19700, 19700} {
+		t.Fatalf("seat 1 hasn't won a whole stack yet: over %v, net %v", g.Over(), g.Net)
+	}
+	g.Deal(0, cards)
+	mustAct(t, g, 0, Fold, 0)
+	if g.Over() || g.Net != [2]int{-19750, 19750} {
+		t.Fatalf("seat 1 is still short of a whole stack: over %v, net %v", g.Over(), g.Net)
+	}
+	g.Deal(1, cards)
+	mustAct(t, g, 1, Raise, 20000)
+	g.Reveal(1, [2]Card(parseCards(t, "Ks Kd")))
+	mustAct(t, g, 0, Fold, 0)
+	g.Deal(0, cards)
+	mustAct(t, g, 0, Raise, 300)
+	mustAct(t, g, 1, Raise, 20000)
+	g.Prepare(parseCards(t, "Kh 9c 4s 3d 2s"))
+	g.Reveal(1, [2]Card(parseCards(t, "Ks Kd")))
+	mustAct(t, g, 0, Call, 0)
+	if !g.Over() || g.Winner != 1 || g.Net[1] < 20000 {
+		t.Fatalf("seat 1 has won a whole stack: over %v, winner %d, net %v", g.Over(), g.Winner, g.Net)
+	}
+}
